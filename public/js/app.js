@@ -229,7 +229,24 @@ try {
   const bg = params.get('barge');
   if (bg === '1' || bg === '0') localStorage.setItem('nazih.barge', bg);
   const sb = localStorage.getItem('nazih.barge');
+  /* v41: «وضع القاعة» للأماكن المزدحمة (‎?hall=1‎ ويُحفظ في الجهاز؛ ‎?hall=0‎ للرجوع للوضع العادي). الوضع العادي لا يتغيّر.
+     فيه: ينتظر الزائر أطول قبل أن يعدّه انتهى، يطلب صوتاً أقرب وأوضح ليبدأ السمع (فلا يرد على من حول الشاشة)،
+     ولا يقاطع نزيه نفسه بأصوات القاعة (المقاطعة باللمس تبقى). ولكل رقم رابط يضبطه في المكان نفسه دون تعديل الكود:
+     ‎?level=0.08‎ (أقل مستوى يُعدّ كلاماً: 0.02 إلى 0.3)، ‎?silence=1300‎ (ملّي ثانية صمت قبل الإرسال: 500 إلى 2500)، ‎?agc=0‎ (إيقاف رفع المايك التلقائي). ‎?level=0‎ أو ‎?silence=0‎ يلغي الرقم المحفوظ. */
+  const hl = params.get('hall');
+  if (hl === '1' || hl === '0') localStorage.setItem('nazih.hall', hl);
+  if (localStorage.getItem('nazih.hall') === '1') { CONFIG.hall = true; CONFIG.silenceMs = 1100; CONFIG.autoMinLevel = 0.065; CONFIG.micStrict = 1.25; CONFIG.bargeIn = false; }
   if (sb) CONFIG.bargeIn = sb === '1';
+  const tune = (q, key, lo, hi, set) => {
+    const raw = params.get(q);
+    if (raw !== null) { const x = Number(raw); if (x === 0) localStorage.removeItem(key); else if (x >= lo && x <= hi) localStorage.setItem(key, String(x)); }
+    const v = Number(localStorage.getItem(key)); if (v >= lo && v <= hi) set(v);
+  };
+  tune('level', 'nazih.level', 0.02, 0.3, (v) => { CONFIG.autoMinLevel = v; });
+  tune('silence', 'nazih.silence', 500, 2500, (v) => { CONFIG.silenceMs = v; });
+  const ag = params.get('agc');
+  if (ag === '1' || ag === '0') localStorage.setItem('nazih.agc', ag);
+  if (localStorage.getItem('nazih.agc') === '0') CONFIG.micAgc = false;
 } catch {}
 const buzz = (ms = 10) => { try { navigator.vibrate?.(ms); } catch {} };
 /* توحيد الحروف العربية للمقارنة: بدون تشكيل، والهمزات ألف، والتاء المربوطة هاء */
@@ -2818,7 +2835,7 @@ async function startAutoListen() {
     for (let i = 1; i < fb.length; i++) { const p = Math.pow(10, fb[i] / 10); all += p; if (i >= b0 && i <= b1) sb += p; }
     const lvl = all > 0 ? rms * Math.sqrt(sb / all) : rms;                 // مستوى الكلام في نطاق الصوت البشري
     // الأرضية = الأعلى من: آخر 5 ثوانٍ وآخر ثانيتين. فتصعد بسرعة إن ارتفع ضجيج القاعة فجأة، وتنزل بهدوء
-    if (now - lastSort > 500) { lastSort = now; learn(); echoLvl = pct(echo, 0.7); if (DEBUG) T.mic = `floor ${floor.toFixed(3)} amb ${amb.toFixed(3)} bg ${bg.toFixed(3)} echo ${echoLvl.toFixed(3)} now ${lvl.toFixed(3)}`; }
+    if (now - lastSort > 500) { lastSort = now; learn(); echoLvl = pct(echo, 0.7); if (DEBUG) T.mic = `floor ${floor.toFixed(3)} amb ${amb.toFixed(3)} bg ${bg.toFixed(3)} echo ${echoLvl.toFixed(3)} now ${lvl.toFixed(3)} | min ${CONFIG.autoMinLevel} silence ${CONFIG.silenceMs}${CONFIG.hall ? ' hall' : ''}${CONFIG.micAgc === false ? ' agc-off' : ''}${CONFIG.bargeIn ? '' : ' barge-off'}`; }
     // ---- اضغط وتكلّم: التسجيل بيد الزائر فقط ----
     if (HOLD) {
       if (!rec) { if (!talkingNow() && !busy) room(lvl); return; }
@@ -2844,9 +2861,10 @@ async function startAutoListen() {
       }
     }
     if (busy || talkingNow() || recState || document.hidden || (speechMode && !forced && !hold)) { if (rec) finish(false); return; }     // v38: أثناء كلمة الافتتاح لا يسجّل أصوات القاعة
-    const on = Math.max(CONFIG.autoMinLevel, floor * 2.5, amb * 1.6, bg * 1.8);
+    const strict = CONFIG.micStrict || 1;                                   // v41: وضع القاعة يطلب صوتاً أوضح فوق ضجيج المكان ليبدأ السمع (الاستمرار كما هو، فلا يُقطع الزائر)
+    const on = Math.max(CONFIG.autoMinLevel, floor * 2.5 * strict, amb * 1.6 * strict, bg * 1.8 * strict);
     const holdT = Math.max(CONFIG.autoMinLevel * 0.6, floor * 1.6, amb * 1.4, bg * 1.6);
-    const strongT = Math.max(CONFIG.autoMinLevel * 1.3, floor * 3.5, amb * 2, bg * 2.5);
+    const strongT = Math.max(CONFIG.autoMinLevel * 1.3, floor * 3.5 * strict, amb * 2 * strict, bg * 2.5 * strict);
     if (!rec) {
       if (now - Math.max(lastSpokeAt, lastTalkEnd) < 800) return;           // لا يسمع صدى آخر كلمة لنزيه (ولا يُحسب من ضجيج المكان)
       room(lvl);                                                             // ضجيج المكان يُقاس والمايك لا يسجّل
