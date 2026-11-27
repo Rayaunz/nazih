@@ -708,7 +708,7 @@ async function sttCall(audio, type, ext, withLogprobs) {
 async function handleSTT(req, res) {
   if (needKey(res)) return;
   const audio = await readBody(req, 3 * 1024 * 1024);   // 25 ثانية صوت لا تتجاوز مئات الكيلوبايت
-  if (audio.length < 1000) return sendJSON(res, 400, { error: 'audio too short' });
+  if (audio.length < 1000) { console.log(`STT: مقطع قصير جداً (${audio.length} بايت، ${req.headers['content-type'] || '-'})`); return sendJSON(res, 400, { error: 'audio too short' }); }
   warmTts();                                             // الجواب سيحتاج صوتاً بعد ثانية أو ثانيتين: الاتصال يُجهَّز الآن
   const type = (req.headers['content-type'] || 'audio/webm').split(';')[0];
   const ext = type.includes('mp4') ? 'mp4' : type.includes('ogg') ? 'ogg' : type.includes('wav') ? 'wav' : type.includes('mpeg') ? 'mp3' : 'webm';
@@ -721,7 +721,7 @@ async function handleSTT(req, res) {
     else { try { data = JSON.parse(why); } catch { data = {}; } }
   }
   if (!data) data = await r.json().catch(() => ({}));
-  if (!r.ok) return sendJSON(res, 502, { error: data.error?.message || 'STT error' });
+  if (!r.ok) { console.log(`STT: فشل التحويل لنص (${r.status}، ${type}، ${audio.length} بايت): ${String(data.error?.message || '').slice(0, 200)}`); return sendJSON(res, 502, { error: data.error?.message || 'STT error' }); }
   const out = { text: (data.text || '').trim(), ms: Date.now() - t0 };
   const lp = Array.isArray(data.logprobs) ? data.logprobs.map((x) => Number(x && x.logprob)).filter((x) => Number.isFinite(x)) : [];
   if (lp.length) out.conf = { avg: +(lp.reduce((a, b) => a + b, 0) / lp.length).toFixed(3), low: +(lp.filter((x) => x < -2.3).length / lp.length).toFixed(3), n: lp.length };
