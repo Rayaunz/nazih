@@ -729,6 +729,61 @@ async function handleSTT(req, res) {
   sendJSON(res, 200, out);
 }
 
+// ---------- v42: السمع الحي (تجريبي: ‎/?live=1‎) ----------
+// المايك يُبث مباشرة إلى OpenAI Realtime (جلسة تفريغ فقط: لا يجاوب، يحوّل الكلام لنص)، وهناك تُخفَّف الضوضاء ويُعرف متى أنهى الزائر كلامه.
+// النص يرجع للموقع فيكمل الجواب بطريقه المعتاد (بحث الأنظمة، التدقيق، الصوت، الوجه). المفتاح السري يبقى هنا: المتصفح يأخذ تذكرة قصيرة العمر فقط.
+//   LIVE_LISTEN=0        : إيقاف السمع الحي (الرابط ‎?live=1‎ يرجع عندها للسمع العادي تلقائياً)
+//   LIVE_STT_MODEL       : نموذج التفريغ (الافتراضي نموذج STT_MODEL نفسه). يجب أن يدعم كشف نهاية الكلام في الخادم
+//   LIVE_NOISE           : far_field (الافتراضي: مايك بعيد كالشاشة) أو near_field (مايك قريب كالجوال) أو off
+//   LIVE_NOISE_STRENGTH  : قوة تخفيف الضوضاء من 0 إلى 1 (الافتراضي 1)
+//   LIVE_VAD             : semantic (الافتراضي: يفهم من المعنى أن الزائر أنهى كلامه) أو server (بالصمت فقط)
+//   LIVE_EAGERNESS       : low ينتظر الزائر أطول، high يرد أسرع، auto (الافتراضي)
+const LIVE_ON = process.env.LIVE_LISTEN !== '0';
+const LIVE_MODEL = process.env.LIVE_STT_MODEL || STT_MODEL;
+const LIVE_NOISE = /^(far_field|near_field|off)$/.test(process.env.LIVE_NOISE || '') ? process.env.LIVE_NOISE : 'far_field';
+const LIVE_STRENGTH = Math.min(1, Math.max(0, Number(process.env.LIVE_NOISE_STRENGTH ?? 1) || 0));
+const LIVE_VAD = process.env.LIVE_VAD === 'server' ? 'server' : 'semantic';
+const LIVE_EAGER = /^(low|medium|high|auto)$/.test(process.env.LIVE_EAGERNESS || '') ? process.env.LIVE_EAGERNESS : 'auto';
+let liveLogprobs = /gpt-4o/.test(LIVE_MODEL), liveStrength = true;
+function liveSession(q) {
+  const pick = (k, re, d) => (re.test(q.get(k) || '') ? q.get(k) : d);
+  const noise = pick('noise', /^(far_field|near_field|off)$/, LIVE_NOISE), vad = pick('vad', /^(semantic|server)$/, LIVE_VAD), eager = pick('eager', /^(low|medium|high|auto)$/, LIVE_EAGER);
+  const input = {
+    transcription: { model: LIVE_MODEL, language: 'ar', prompt: STT_PROMPT },
+    noise_reduction: noise === 'off' ? null : (liveStrength ? { type: noise, strength: LIVE_STRENGTH } : { type: noise }),
+    turn_detection: vad === 'server' ? { type: 'server_vad', threshold: 0.6, prefix_padding_ms: 300, silence_duration_ms: 800 } : { type: 'semantic_vad', eagerness: eager },
+  };
+  const session = { type: 'transcription', audio: { input } };
+  if (liveLogprobs) session.include = ['item.input_audio_transcription.logprobs'];
+  return { session, about: `${LIVE_MODEL}، ضوضاء ${noise}، نهاية الكلام ${vad}${vad === 'semantic' ? '/' + eager : ''}` };
+}
+async function handleLiveToken(req, res) {
+  if (needKey(res)) return;
+  if (!LIVE_ON) return sendJSON(res, 503, { error: 'السمع الحي موقوف (LIVE_LISTEN=0)' });
+  const q = new URL(req.url, 'http://x').searchParams;
+  let r, data, about;
+  for (let i = 0; i < 3; i++) {                           // خيار اختياري يرفضه النموذج (logprobs أو strength) يُطفأ ويُعاد الطلب بدونه
+    const s = liveSession(q); about = s.about;
+    r = await fetch(`${OPENAI_BASE}/realtime/client_secrets`, { method: 'POST', headers: { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_after: { anchor: 'created_at', seconds: 120 }, session: s.session }), signal: withTimeout(15_000) });
+    data = await r.json().catch(() => ({}));
+    if (r.ok) break;
+    const why = String(data.error?.message || '');
+    if (liveLogprobs && /include|logprob/i.test(why)) { liveLogprobs = false; console.log('السمع الحي: النموذج لا يدعم logprobs، نكمل بدونها'); continue; }
+    if (liveStrength && /strength/i.test(why)) { liveStrength = false; console.log('السمع الحي: strength غير مقبولة، نكمل بدونها'); continue; }
+    break;
+  }
+  if (!r.ok || !data.value) { console.log(`السمع الحي: تعذّر إصدار التذكرة (${r.status}): ${String(data.error?.message || '').slice(0, 300)}`); return sendJSON(res, 502, { error: data.error?.message || 'live token error' }); }
+  console.log(`السمع الحي: تذكرة جديدة (${about})`);
+  res.setHeader('Cache-Control', 'no-store');
+  sendJSON(res, 200, { value: data.value, expires_at: data.expires_at, calls: `${OPENAI_BASE}/realtime/calls`, logprobs: liveLogprobs });
+}
+// المتصفح يبلّغ هنا بما جرى في السمع الحي (اتصل، انقطع، رجع للسمع العادي ولماذا) حتى يظهر في سجل الخادم
+async function handleLiveLog(req, res) {
+  const msg = (await readBody(req, 600)).toString('utf8').replace(/[\r\n]+/g, ' ').slice(0, 400);
+  if (msg) console.log(`السمع الحي (المتصفح): ${msg}`);
+  sendJSON(res, 200, { ok: true });
+}
+
 // ---------- Simli: الوجه الحي للشاشة الرئيسية ----------
 // المفتاح يبقى هنا في الخادم. المتصفح يطلب «تذكرة جلسة» قصيرة العمر فقط، ثم يتصل بها مباشرة مع Simli.
 //   SIMLI_API_KEY  : مفتاح Simli (سري)          SIMLI_FACE_ID : رقم الوجه من صفحة Your Faces
@@ -1214,6 +1269,8 @@ http.createServer(async (req, res) => {
       if (!sameSite(req)) return sendJSON(res, 403, { error: 'forbidden' });
       if (rateLimited(ip)) return sendJSON(res, 429, { error: 'طلبات كثيرة، حاول بعد قليل' });
       if (req.url.startsWith('/api/event')) return await handleEvent(req, res);
+      if (req.url.startsWith('/api/ear-token')) return await handleLiveToken(req, res);
+      if (req.url.startsWith('/api/ear-log')) return await handleLiveLog(req, res);
       if (req.url.startsWith('/api/live')) return handleLive(req, res);
       if (req.url.startsWith('/api/stats')) return await handleStats(req, res);
       if (req.url.startsWith('/api/chat')) return await handleChat(req, res);
@@ -1250,6 +1307,7 @@ http.createServer(async (req, res) => {
   }
   console.log(`🔊 الصوت: ${TTS_PROVIDER}${TTS_PROVIDER === 'azure' ? ` (${AZ_VOICE} @ ${AZ_REGION})` : TTS_PROVIDER === 'elevenlabs' ? ` (${EL_VOICE}, ${EL_MODEL})` : ` (${TTS_VOICE})`}`);
   if (SCREEN_PROVIDER !== TTS_PROVIDER) console.log(`🔊 صوت الشاشة الرئيسية: ${SCREEN_PROVIDER}${SCREEN_PROVIDER === 'elevenlabs' ? ` (${EL_VOICE}, ${EL_MODEL})` : ''}`);
+  console.log(LIVE_ON ? `👂 السمع الحي جاهز للتجربة: /?live=1 (${LIVE_MODEL}، ضوضاء ${LIVE_NOISE}، نهاية الكلام ${LIVE_VAD})` : 'ℹ️  السمع الحي موقوف (LIVE_LISTEN=0)');
   console.log(`🧠 العقل: ${CHAT_PROVIDERS.map((p) => p.model).join(' ← احتياطي: ')}`);
   console.log(STATS_KEY ? `📊 لوحة الإحصائيات: /stats (${process.env.STATS_DIR ? 'حفظ دائم في ' + STATS_FILE : 'حفظ مؤقت: يُمسح عند إعادة النشر، نزّل نسخة من اللوحة'})` : 'ℹ️  لوحة الإحصائيات غير مفعّلة (أضف STATS_KEY)');
   if (!API_KEY) console.log('⚠️  لم يتم ضبط OPENAI_API_KEY — الموقع سيعمل لكن المساعد سيرد بإجابات محلية محدودة فقط.');

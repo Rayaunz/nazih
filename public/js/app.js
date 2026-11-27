@@ -2714,9 +2714,13 @@ async function processSpeech(blob, quiet, loudMs = 0, meta = {}) {
   startEarlyFill(quiet, loudMs);
   sttBusy = true;
   try {
-    const r = await fetch(`${CONFIG.apiBase}/api/stt`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error);
+    let data;
+    if (typeof blob === 'function') data = await blob();          // v42: السمع الحي يسلّم النص جاهزاً (لا مقطع يُرفع)
+    else {
+      const r = await fetch(`${CONFIG.apiBase}/api/stt`, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.error);
+    }
     sttBusy = false;
     if (my !== session) { dropEarlyFill(); hideWait(waitMine); return; }    // v38: قبل setBusy: سؤال أحدث بدأ أثناء التحويل يبقى «مشغولاً»
     setBusy(false);
@@ -2775,8 +2779,190 @@ async function processSpeech(blob, quiet, loudMs = 0, meta = {}) {
      ولا يُفتح الوجه بالصوت إلا إن كان هناك زائر يتحاور خلال آخر 45 ثانية (وإلا يُفتح حين يُقبل سؤاله).
    - بعد أن يسكت نزيه بـ 0.8 ثانية فقط يبدأ السمع (لا يلتقط صدى آخر كلمة)، والمقاطعة بالصوت تحتاج صوتاً أعلى من صوت نزيه الراجع للمايك بوضوح. */
 let autoMic = null;
+/* ---------------- v42: السمع الحي (تجريبي: ‎?live=1‎ ويُحفظ في الجهاز؛ ‎?live=0‎ للرجوع) ----------------
+   بدل «سجّل المقطع ثم أرسله»: المايك يُبث مباشرة إلى OpenAI Realtime (جلسة تفريغ فقط)، وهناك تُخفَّف الضوضاء ويُعرف من معنى الكلام
+   أن الزائر أنهى سؤاله، ويرجع النص فور انتهائه. بعدها كل شيء كما هو: processSpeech ثم ask (بحث الأنظمة، التدقيق، الصوت، الوجه).
+   - المايك يُقفل عن البث ونزيه يتكلم أو يفكر (فلا يسمع نفسه)، فالمقاطعة هنا باللمس لا بالصوت.
+   - الموقع ما زال يقيس قوة الصوت بنفسه بحدود السمع العادي: كلام ضعيف أو بعيد (من حول الشاشة) لا يُعدّ سؤالاً، ويُحسب من ضجيج المكان.
+   - إن تعذّر الاتصال أو انقطع ثلاث مرات يرجع الموقع للسمع العادي تلقائياً، ويُكتب السبب في سجل الخادم (‎/api/ear-log‎).
+   - للتجربة في المكان: ‎?noise=near_field‎ أو ‎far_field‎ أو ‎off‎، ‎?eager=low‎ (ينتظر أطول) أو ‎high‎ (أسرع)، ‎?vad=server‎ (نهاية الكلام بالصمت فقط). ‎?noise=0‎ وأخواتها تلغي المحفوظ. */
+const LIVE = (() => { try { const q = params.get('live'); if (q === '1' || q === '0') localStorage.setItem('nazih.live', q); return localStorage.getItem('nazih.live') === '1'; } catch { return params.get('live') === '1'; } })();
+const LIVE_QS = (() => {
+  const out = [];
+  for (const [k, re] of [['noise', /^(far_field|near_field|off)$/], ['eager', /^(low|medium|high|auto)$/], ['vad', /^(semantic|server)$/]]) {
+    try { const q = params.get(k); if (q === '0') localStorage.removeItem('nazih.live.' + k); else if (q && re.test(q)) localStorage.setItem('nazih.live.' + k, q);
+      const v = localStorage.getItem('nazih.live.' + k); if (v && re.test(v)) out.push(`${k}=${v}`); } catch {}
+  }
+  return out.length ? '?' + out.join('&') : '';
+})();
+let liveOff = false, liveFails = 0, liveStarting = false;
+const liveBarge = CONFIG.bargeIn;
+const liveLog = (m) => { if (DEBUG) console.log('live:', m); try { fetch(`${CONFIG.apiBase}/api/ear-log`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: String(m).slice(0, 380), keepalive: true }).catch(() => {}); } catch {} };
+async function startLiveListen() {
+  if (liveStarting || autoMic) return;
+  liveStarting = true;
+  let stream = null, pc = null, dc = null, timer = null, sendTrack = null, src = null, dead = false, discT = null;
+  const waiting = new Map(), done = new Map(), ignore = new Set();
+  const cleanup = () => {
+    dead = true; clearInterval(timer); clearTimeout(discT);
+    for (const w of waiting.values()) { clearTimeout(w.t); w.reject(new Error('live closed')); } waiting.clear();
+    try { dc?.close(); } catch {} try { pc?.close(); } catch {}
+    try { sendTrack?.stop(); } catch {} try { stream?.getTracks().forEach((t) => t.stop()); } catch {} try { src?.disconnect(); } catch {}
+    micLevel = 0; micBtn.classList.remove('listening');
+  };
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: CONFIG.micAgc !== false, channelCount: 1 } }); }
+  catch { liveStarting = false; setStatus('اسمح للمتصفح باستخدام المايك، أو اضغط زر التحدث', 'err'); return; }
+  const t0 = performance.now();
+  try {
+    ensureAudio();
+    const tr = await fetch(`${CONFIG.apiBase}/api/ear-token${LIVE_QS}`, { method: 'POST' });
+    const tok = await tr.json().catch(() => ({}));
+    if (!tr.ok || !tok.value) throw new Error('token: ' + (tok.error || tr.status));
+    pc = new RTCPeerConnection();
+    sendTrack = stream.getAudioTracks()[0].clone(); sendTrack.enabled = false;     // نسخة للبث تُقفل وتُفتح، والأصل يبقى مفتوحاً لقياس صوت المكان
+    pc.addTrack(sendTrack, new MediaStream([sendTrack]));
+    dc = pc.createDataChannel('oai-events');
+    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+    const sr = await fetch(tok.calls, { method: 'POST', body: offer.sdp, headers: { Authorization: `Bearer ${tok.value}`, 'Content-Type': 'application/sdp' } });
+    const answer = await sr.text();
+    if (!sr.ok) throw new Error(`sdp ${sr.status}: ${answer.slice(0, 200)}`);
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+    await new Promise((res, rej) => {
+      if (dc.readyState === 'open') return res();
+      const t = setTimeout(() => rej(new Error('channel timeout')), 12000);
+      dc.addEventListener('open', () => { clearTimeout(t); res(); }, { once: true });
+      dc.addEventListener('close', () => { clearTimeout(t); rej(new Error('channel closed early')); }, { once: true });
+    });
+  } catch (e) {
+    cleanup(); liveOff = true; liveStarting = false; CONFIG.bargeIn = liveBarge;
+    liveLog(`رجوع للسمع العادي: ${e?.message || e}`);
+    return startAutoListen();
+  }
+  if (autoMic) { cleanup(); liveStarting = false; return; }
+  CONFIG.bargeIn = false;                                  // المقاطعة هنا باللمس: المايك مقفل ونزيه يتكلم
+  src = audioCtx.createMediaStreamSource(stream);
+  const an = audioCtx.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0; src.connect(an);
+  const tb = new Float32Array(an.fftSize), fb = new Float32Array(an.frequencyBinCount);
+  const binHz = audioCtx.sampleRate / an.fftSize, b0 = Math.max(1, Math.round(250 / binHz)), b1 = Math.min(fb.length - 1, Math.round(3600 / binHz));
+  const hist = [], wide = [], ring = []; let floor = 0.006, amb = 0.008, bg = 0, lastSort = 0, last = performance.now(), lastAll = [];
+  const pct = (arr, p) => { if (!arr.length) return 0; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const learn = () => {
+    if (hist.length >= 20) { floor = Math.max(0.003, pct(hist, 0.15), pct(hist.slice(-40), 0.15)); amb = Math.max(floor, pct(hist, 0.8)); }
+    if (wide.length >= 40) bg = pct(wide, 0.5);
+  };
+  const far = (x) => { wide.push(x); if (wide.length > 600) wide.shift(); };
+  const room = (x) => { hist.push(x); if (hist.length > 100) hist.shift(); far(x); };
+  let inSpeech = false, speechAt = 0, forced = false, forcedAt = 0, confirmed = false, dirty = false, gateOpen = false, muteUntil = 0, cutting = false;
+  const upAt = performance.now();
+  const idle = () => { if (!busy && !speakingNow && !didTalking && !recState) setStatus(CONFIG.idleStatus); };
+  /* قوة الكلام كما قاسها الموقع منذ لحظة معيّنة (بحدود السمع العادي نفسها) */
+  const stats = (from) => { let voiced = 0, strong = 0, peak = 0; const all = []; for (const f of ring) if (f.t >= from) { all.push(f.lvl); if (f.lvl > f.holdT) voiced += f.dt; if (f.lvl >= f.strongT) strong += f.dt; if (f.lvl > peak) peak = f.lvl; } return { voiced, strong, peak, all }; };
+  const confirm = () => { if (confirmed) return; confirmed = true; heardVisitor(); resetIdle(attractOn); micBtn.classList.add('listening'); setStatus('أسمعك... تكلّم الآن', 'listening'); };
+  const transcriptOf = (id) => new Promise((resolve, reject) => {
+    if (done.has(id)) { const d = done.get(id); done.delete(id); return d.err ? reject(d.err) : resolve(d.data); }
+    const t = setTimeout(() => { waiting.delete(id); reject(new Error('live transcript timeout')); }, 12000);
+    waiting.set(id, { resolve, reject, t });
+  });
+  const settle = (id, data, err) => {
+    if (ignore.delete(id)) return;
+    const w = waiting.get(id);
+    if (w) { clearTimeout(w.t); waiting.delete(id); if (err) w.reject(err); else w.resolve(data); return; }
+    done.set(id, { data, err }); if (done.size > 20) done.delete(done.keys().next().value);
+  };
+  const stopAt = new Map();
+  const onStop = (ev, now) => {
+    if (!inSpeech) return;
+    inSpeech = false; micLevel = 0; micBtn.classList.remove('listening');
+    const id = ev.item_id || '', s = stats(speechAt - 600), wasForced = forced; forced = false; cutting = false;
+    const strong = s.strong >= 200, enough = s.voiced >= Math.min(400, CONFIG.autoMinSpeechMs);
+    const keep = !dirty && id && (wasForced ? s.voiced >= 200 : strong && enough);
+    if (DEBUG) console.log('live stop:', keep ? 'keep' : 'drop', { dirty, forced: wasForced, voiced: Math.round(s.voiced), strong: Math.round(s.strong), peak: +s.peak.toFixed(3), amb: +amb.toFixed(3) });
+    if (!keep) {
+      if (id) { ignore.add(id); if (ignore.size > 50) ignore.delete(ignore.values().next().value); }
+      if (!dirty && !wasForced) { for (const x of s.all.slice().sort((a, b) => a - b).slice(0, Math.ceil(s.all.length / 2))) far(x); learn(); }   // ليس كلام زائر: يُحسب من صوت المكان
+      return idle();
+    }
+    const meta = { explicit: wasForced, voicedMs: s.voiced, snr: amb > 0 ? +(s.peak / amb).toFixed(1) : 0, nearTalk: false };
+    T.reset(); T.marks.lastWord = now; T.mark('recEnd'); lastAll = wasForced ? [] : s.all; stopAt.set(id, now);
+    processSpeech(() => transcriptOf(id), !wasForced, s.voiced, meta);
+  };
+  dc.addEventListener('message', (e) => {
+    if (dead) return;
+    let ev; try { ev = JSON.parse(e.data); } catch { return; }
+    const now = performance.now();
+    if (ev.type === 'input_audio_buffer.speech_started') { inSpeech = true; speechAt = now; confirmed = false; dirty = !gateOpen; if (forced && !dirty) confirm(); }
+    else if (ev.type === 'input_audio_buffer.speech_stopped') onStop(ev, now);
+    else if (ev.type === 'conversation.item.input_audio_transcription.completed') {
+      const lp = Array.isArray(ev.logprobs) ? ev.logprobs.map((x) => Number(x && x.logprob)).filter((x) => Number.isFinite(x)) : [];
+      const data = { text: String(ev.transcript || '').trim(), ms: stopAt.has(ev.item_id) ? Math.round(now - stopAt.get(ev.item_id)) : undefined };
+      stopAt.delete(ev.item_id);
+      if (lp.length) data.conf = { avg: +(lp.reduce((a, b) => a + b, 0) / lp.length).toFixed(3), low: +(lp.filter((x) => x < -2.3).length / lp.length).toFixed(3), n: lp.length };
+      settle(ev.item_id, data);
+    }
+    else if (ev.type === 'conversation.item.input_audio_transcription.failed') { stopAt.delete(ev.item_id); liveLog(`تعذّر تفريغ مقطع: ${ev.error?.message || ''}`); settle(ev.item_id, null, new Error(ev.error?.message || 'live transcription failed')); }
+    else if (ev.type === 'error') liveLog(`خطأ من OpenAI: ${ev.error?.message || JSON.stringify(ev.error || {}).slice(0, 200)}`);
+  });
+  /* انقطع الاتصال (أو انتهت مدة الجلسة): يُعاد الاتصال، وبعد ثلاث مرات متقاربة يرجع الموقع للسمع العادي */
+  const lost = (why) => {
+    if (dead) return;
+    cleanup(); autoMic = null; liveStarting = false; CONFIG.bargeIn = liveBarge;
+    if (performance.now() - upAt > 120000) liveFails = 0;
+    liveFails++; if (liveFails >= 3) liveOff = true;
+    liveLog(`انقطع السمع الحي: ${why} (المرة ${liveFails})${liveOff ? ' — رجوع للسمع العادي' : ''}`);
+    idle(); setTimeout(() => startAutoListen(), 700);
+  };
+  dc.addEventListener('close', () => lost('أُغلقت القناة'));
+  pc.addEventListener('connectionstatechange', () => {
+    clearTimeout(discT);
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') lost('الاتصال ' + pc.connectionState);
+    else if (pc.connectionState === 'disconnected') discT = setTimeout(() => lost('الاتصال disconnected'), 8000);
+  });
+  timer = setInterval(() => {
+    if (dead || audioCtx.state === 'suspended') return;
+    const now = performance.now(), dt = Math.min(200, now - last); last = now;
+    an.getFloatTimeDomainData(tb); let s2 = 0; for (let i = 0; i < tb.length; i++) s2 += tb[i] * tb[i];
+    const rms = Math.sqrt(s2 / tb.length);
+    an.getFloatFrequencyData(fb); let sb = 0, all = 0;
+    for (let i = 1; i < fb.length; i++) { const p = Math.pow(10, fb[i] / 10); all += p; if (i >= b0 && i <= b1) sb += p; }
+    const lvl = all > 0 ? rms * Math.sqrt(sb / all) : rms;
+    // البث مفتوح فقط والموقع ينتظر كلام زائر: لا ونزيه يتكلم أو يفكر، ولا قبل 0.8 ثانية من سكوته (صدى آخر كلمة)
+    const want = !busy && !speakingNow && !didTalking && !recState && !document.hidden && (!speechMode || forced) && now >= muteUntil && (forced || now - Math.max(lastSpokeAt, lastTalkEnd) >= 800);     // بضغط الزر يُفتح فوراً فلا تضيع أول كلمة
+    if (want !== gateOpen) { gateOpen = want; sendTrack.enabled = want; if (!want && inSpeech && !cutting) dirty = true; }
+    if (now - lastSort > 500) { lastSort = now; learn(); if (DEBUG) { T.mic = `LIVE ${gateOpen ? 'open' : 'closed'}${inSpeech ? ' speech' : ''} | floor ${floor.toFixed(3)} amb ${amb.toFixed(3)} bg ${bg.toFixed(3)} now ${lvl.toFixed(3)} | min ${CONFIG.autoMinLevel}${CONFIG.hall ? ' hall' : ''}`; T.show(); } }
+    if (inSpeech && now - speechAt > 30000) { inSpeech = false; micBtn.classList.remove('listening'); }      // لم يصل «انتهى الكلام»: لا يبقى معلّقاً
+    if (forced && !inSpeech && now - forcedAt > 8000) { forced = false; micBtn.classList.remove('listening'); idle(); }   // ضغط الزر ولم يتكلم
+    if (!gateOpen) { micLevel = 0; return; }
+    const strict = CONFIG.micStrict || 1;
+    const holdT = Math.max(CONFIG.autoMinLevel * 0.6, floor * 1.6, amb * 1.4, bg * 1.6);
+    const strongT = Math.max(CONFIG.autoMinLevel * 1.3, floor * 3.5 * strict, amb * 2 * strict, bg * 2.5 * strict);
+    ring.push({ t: now, dt, lvl, holdT, strongT }); while (ring.length && now - ring[0].t > 30000) ring.shift();
+    if (!inSpeech) { room(lvl); micLevel = 0; return; }
+    micLevel += (Math.min(1, rms * 8) - micLevel) * 0.4;
+    if (!confirmed) { const s = stats(speechAt - 600); if (s.voiced >= 400 && s.strong >= 200) confirm(); }
+    // كلام متصل أطول من الحد: يُقفل البث لحظة فيُعدّ الكلام منتهياً ويُرسل ما قيل
+    if (!cutting && now - speechAt > (forced ? CONFIG.maxRecordSeconds : CONFIG.maxAutoSeconds) * 1000) { cutting = true; muteUntil = now + 1500; }
+  }, 50);
+  autoMic = {
+    live: true,
+    get recording() { return (inSpeech && confirmed) || forced; },
+    get active() { return (inSpeech && confirmed) || forced; },
+    learnNoise() { if (!lastAll.length) return; for (const x of lastAll) far(x); lastAll = []; learn(); },
+    toggle() {                                             // ضغطة الزر: السؤال التالي يُقبل ولو كان الصوت ضعيفاً
+      if (forced) { forced = false; micBtn.classList.remove('listening'); return idle(); }
+      forced = true; forcedAt = performance.now();
+      if (!did?.lemon) ensureDidConnected('speech');
+      resetIdle(attractOn); micBtn.classList.add('listening'); setStatus('أسمعك... تكلّم الآن', 'listening');
+    },
+    holdStart() {}, holdEnd() { return false; },
+    stop() { cleanup(); CONFIG.bargeIn = liveBarge; autoMic = null; },
+  };
+  liveStarting = false;
+  liveLog(`اتصل السمع الحي خلال ${Math.round(performance.now() - t0)} ملّي ثانية (${(() => { try { return SCREEN ? 'الشاشة' : 'جوال'; } catch { return '؟'; } })()}${LIVE_QS ? '، ' + LIVE_QS.slice(1) : ''})`);
+  setStatus(HOLD ? pttIdleLabel() : CONFIG.idleStatus);
+}
 async function startAutoListen() {
   if (autoMic || !(CONFIG.handsFree || HOLD) || !did || !CONFIG.ownBrain) return;
+  if (LIVE && !HOLD && !liveOff && window.RTCPeerConnection) return startLiveListen();     // v42: السمع الحي (تجريبي)
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return;
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: CONFIG.micAgc !== false, channelCount: 1 } }); }
