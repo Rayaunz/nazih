@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "نزيه",
+    "slug": "nazih",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F3F6F4",
+    "ios": {
+      "bundleIdentifier": "com.rayan.nazih",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "ar",
+        "CFBundleLocalizations": ["ar"],
+        "NSMicrophoneUsageDescription": "يستخدم نزيه المايكروفون لتسجيل سؤالك الصوتي وتحويله إلى نص."
+      }
+    },
+    "plugins": [
+      ["expo-localization", { "supportsRTL": true, "forcesRTL": true }],
+      ["expo-audio", { "microphonePermission": "يستخدم نزيه المايكروفون لتسجيل سؤالك الصوتي وتحويله إلى نص." }],
+      "expo-notifications",
+      ["expo-splash-screen", { "backgroundColor": "#17503B", "image": "./assets/splash-icon.png", "imageWidth": 160 }],
+      "expo-font"
+    ]
+  }
+}

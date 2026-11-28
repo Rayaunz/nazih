@@ -11,6 +11,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const appApi = require('./app-api');          // واجهة تطبيق الجوال (ملف مستقل لا يغيّر مسارات الموقع)
 
 // ---------- تحميل ملف .env إن وُجد ----------
 const envFile = path.join(__dirname, '.env');
@@ -332,13 +333,13 @@ function makeGuard(context) {
 const scrub = (text) => text.split(/(?<=[.؟?!؛\n])\s+/).map((s) => checkSentence(s, null)).filter((r) => !r.drop).map((r) => r.text.trim()).filter(Boolean).join(' ');
 
 // ---------- نقاط الـ API ----------
-async function handleChat(req, res) {
+async function handleChat(req, res, pre) {            // pre: طلب جاهز من تطبيق الجوال (app-api.js)، وطلبات الموقع تمر كما كانت
   if (needKey(res)) return;
-  const body = JSON.parse((await readBody(req, 300_000)).toString('utf8') || '{}');
+  const body = pre || JSON.parse((await readBody(req, 300_000)).toString('utf8') || '{}');
   const history = Array.isArray(body.messages) ? body.messages.slice(-10) : [];
   const context = typeof body.context === 'string' ? body.context.slice(0, 20000) : '';
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + (context ? `\n\nمرجعك لهذا السؤال (نصوص رسمية، وهي وحدها مصدر أحكامك النظامية):\n"""\n${context}\n"""` : '\n\nلا يوجد نص نظامي متعلق بهذا السؤال: لا تذكر أي حكم نظامي، وإن كان السؤال عن حكم نظامي فقل «ما عندي معلومة مؤكدة عن هذا».') },
+    { role: 'system', content: SYSTEM_PROMPT + (pre && pre.note ? '\n\n' + pre.note : '') + (context ? `\n\nمرجعك لهذا السؤال (نصوص رسمية، وهي وحدها مصدر أحكامك النظامية):\n"""\n${context}\n"""` : '\n\nلا يوجد نص نظامي متعلق بهذا السؤال: لا تذكر أي حكم نظامي، وإن كان السؤال عن حكم نظامي فقل «ما عندي معلومة مؤكدة عن هذا».') },
     ...history
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
       .map((m) => ({ role: m.role, content: (m.role === 'assistant' ? scrub(m.content) || '.' : m.content).slice(0, 2500) })),
@@ -1266,8 +1267,9 @@ http.createServer(async (req, res) => {
     if (req.url.startsWith('/api/')) {
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'POST only' });
       const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress;
-      if (!sameSite(req)) return sendJSON(res, 403, { error: 'forbidden' });
+      if (!sameSite(req) && !appApi.isApp(req)) return sendJSON(res, 403, { error: 'forbidden' });
       if (rateLimited(ip)) return sendJSON(res, 429, { error: 'طلبات كثيرة، حاول بعد قليل' });
+      if (req.url.startsWith('/api/app/')) return await appApi.handle(req, res, { readBody, sendJSON, handleChat });
       if (req.url.startsWith('/api/event')) return await handleEvent(req, res);
       if (req.url.startsWith('/api/ear-token')) return await handleLiveToken(req, res);
       if (req.url.startsWith('/api/ear-log')) return await handleLiveLog(req, res);
