@@ -5,8 +5,8 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "backgroundColor": "#F3F6F4",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B1310",
     "ios": {
       "bundleIdentifier": "com.rayan.nazih",
       "buildNumber": "1",
@@ -22,7 +22,7 @@
       ["expo-localization", { "supportsRTL": true, "forcesRTL": true }],
       ["expo-audio", { "microphonePermission": "يستخدم نزيه المايكروفون لتسجيل سؤالك الصوتي وتحويله إلى نص." }],
       "expo-notifications",
-      ["expo-splash-screen", { "backgroundColor": "#17503B", "image": "./assets/splash-icon.png", "imageWidth": 160 }],
+      ["expo-splash-screen", { "backgroundColor": "#0B1310", "image": "./assets/splash-icon.png", "imageWidth": 160 }],
       "expo-font"
     ]
   }

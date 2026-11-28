@@ -82,7 +82,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <Shell />
       </StoreProvider>
     </SafeAreaProvider>

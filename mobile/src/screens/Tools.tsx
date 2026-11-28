@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Pressable, StyleSheet, ScrollView, FlatList, TextInput, ActivityIndicator, Alert, Linking, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { C, T, F } from '../theme';
+import { C, T, F, ar } from '../theme';
 import { IBookmark, ISearch, ICheck } from '../icons';
-import { Btn, Page, DateStepper, tap, iso, addDays, niceDate } from '../ui';
+import { Btn, Page, DatePick, tap, iso, addDays, niceDate, hijri } from '../ui';
 import { useNav } from '../nav';
 import { useStore } from '../store';
 import { getLaws, getLaw, searchLaws, BASE, LawInfo, Article, Hit } from '../api';
@@ -18,19 +18,29 @@ export function AddDeadline({ title: t0 = '', due: d0, note: n0 = '' }: { title?
   const [note, setNote] = useState(n0);
   const [due, setDue] = useState(d0 || addDays(iso(new Date()), 30));
   const [saving, setSaving] = useState(false);
-  const save = async () => { setSaving(true); await s.addDeadline(title.trim(), due, note.trim() || undefined); nav.setTab('deadlines'); };
+  const [task, setTask] = useState(false);
+  const [time, setTime] = useState('09:00');
+  const save = async () => { setSaving(true); await s.addDeadline(title.trim(), due, note.trim() || undefined, task ? { time } : undefined); nav.setTab('deadlines'); };
   return (
-    <Page title="مهلة أو موعد جديد">
+    <Page title={task ? 'تذكير مهمة جديد' : 'مهلة أو موعد جديد'}>
       <KeyboardAvoidingView style={st.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={pad(ins)} keyboardShouldPersistTaps="handled">
-          <View><T w="s" size={13} color={C.sub} style={st.label}>العنوان</T><Field value={title} onChangeText={setTitle} placeholder="مثل: مهلة الاعتراض على الحكم" maxLength={80} accessibilityLabel="عنوان المهلة" /></View>
-          <View><T w="s" size={13} color={C.sub} style={st.label}>التاريخ</T><DateStepper value={due} onChange={setDue} />
+          <View style={st.seg}>
+            {[{ t: false, label: 'مهلة أو موعد' }, { t: true, label: 'تذكير مهمة' }].map((o) => (
+              <Pressable key={o.label} accessibilityRole="radio" accessibilityState={{ selected: task === o.t }} onPress={() => { tap(); setTask(o.t); }} style={[st.segBtn, task === o.t && st.segOn]}>
+                <T w="b" size={14} color={task === o.t ? C.ink : C.sub}>{o.label}</T>
+              </Pressable>
+            ))}
+          </View>
+          <View><T w="s" size={13} color={C.sub} style={st.label}>العنوان</T><Field value={title} onChangeText={setTitle} placeholder={task ? 'مثل: أرسل المذكرة للمحامي' : 'مثل: مهلة الاعتراض على الحكم'} maxLength={80} accessibilityLabel="العنوان" /></View>
+          <View><T w="s" size={13} color={C.sub} style={st.label}>{task ? 'التاريخ والوقت' : 'التاريخ'}</T>
+            <DatePick value={due} onChange={setDue} time={task ? time : undefined} onTime={setTime} />
             <View style={st.chips}>
-              {[7, 30, 60].map((n) => (<Pressable key={n} accessibilityRole="button" onPress={() => { tap(); setDue(addDays(iso(new Date()), n)); }} style={st.chip}><T w="s" size={13} color={C.green}>بعد {n} يوماً</T></Pressable>))}
+              {(task ? [0, 1, 7] : [7, 30, 60]).map((n) => (<Pressable key={n} accessibilityRole="button" onPress={() => { tap(); setDue(addDays(iso(new Date()), n)); }} style={st.chip}><T w="s" size={13} color={C.accent}>{n === 0 ? 'اليوم' : n === 1 ? 'بكرة' : `بعد ${ar(n)} يوماً`}</T></Pressable>))}
             </View>
           </View>
           <View><T w="s" size={13} color={C.sub} style={st.label}>ملاحظة (اختياري)</T><Field value={note} onChangeText={setNote} placeholder="رقم القضية، المحكمة…" maxLength={120} accessibilityLabel="ملاحظة" /></View>
-          <T size={12} color={C.sub}>نزيه يرسل لك إشعاراً قبلها بثلاثة أيام وقبلها بيوم، الساعة 9 صباحاً.</T>
+          <T size={12} color={C.sub}>{task ? 'يوصلك إشعار واحد في الوقت اللي اخترته.' : 'نزيه يرسل لك إشعاراً قبلها بثلاثة أيام وقبلها بيوم، الساعة ٩ صباحاً.'}</T>
           <Btn label="حفظ" disabled={!title.trim() || saving} onPress={save} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -54,16 +64,17 @@ export function Calc() {
         <View style={{ gap: 8 }}>
           {KINDS.map((k) => (
             <Pressable key={k.id} accessibilityRole="radio" accessibilityState={{ selected: k.id === kind.id }} onPress={() => { tap(); setKind(k); }} style={[st.pick, k.id === kind.id && st.pickOn]}>
-              <T w="b" size={15}>{k.label}</T><T size={12} color={C.sub}>{k.days} يوماً · {k.basis}</T>
+              <T w="b" size={15}>{k.label}</T><T size={12} color={C.sub}>{ar(k.days)} يوماً · {k.basis}</T>
             </Pressable>
           ))}
         </View>
-        <View><T w="s" size={13} color={C.sub} style={st.label}>{kind.from}</T><DateStepper value={from} onChange={setFrom} /></View>
+        <View><T w="s" size={13} color={C.sub} style={st.label}>{kind.from}</T><DatePick value={from} onChange={setFrom} /></View>
         <View style={st.result}>
           <T size={13} color={C.greenPale}>آخر يوم في المهلة</T>
           <T w="b" size={20} color={C.white}>{niceDate(end)}</T>
+          {hijri(end) ? <T size={14} color={C.gold}>{hijri(end)}</T> : null}
         </View>
-        <T size={12} color={C.sub}>حساب تقريبي بإضافة {kind.days} يوماً للتاريخ. تأكد من التاريخ الفعلي من المحكمة أو من محاميك، فقد يختلف بحسب الإجازات وطريقة التبليغ.</T>
+        <T size={12} color={C.sub}>حساب تقريبي بإضافة {ar(kind.days)} يوماً للتاريخ. تأكد من التاريخ الفعلي من المحكمة أو من محاميك، فقد يختلف بحسب الإجازات وطريقة التبليغ.</T>
         <Btn label="أضفها إلى خط المهل" onPress={() => nav.push({ name: 'addDeadline', title: kind.label, due: end })} />
       </ScrollView>
     </Page>
@@ -84,8 +95,8 @@ const ArticleCard = React.memo(function ArticleCard({ h, open }: { h: Hit; open?
       </View>
       <T size={15} selectable numberOfLines={more || !long ? undefined : 5}>{h.body}</T>
       <View style={st.cardBtns}>
-        {long ? <Pressable accessibilityRole="button" onPress={() => setMore(!more)} style={st.link}><T w="b" size={13} color={C.green}>{more ? 'أقل' : 'اقرأ المادة كاملة'}</T></Pressable> : null}
-        <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'chat', seed: `اشرح لي ${h.title} من ${h.law} بكلام مبسط` })} style={st.link}><T w="b" size={13} color={C.green}>اسأل نزيه عنها</T></Pressable>
+        {long ? <Pressable accessibilityRole="button" onPress={() => setMore(!more)} style={st.link}><T w="b" size={13} color={C.accent}>{more ? 'أقل' : 'اقرأ المادة كاملة'}</T></Pressable> : null}
+        <Pressable accessibilityRole="button" onPress={() => nav.push({ name: 'chat', seed: `اشرح لي ${h.title} من ${h.law} بكلام مبسط` })} style={st.link}><T w="b" size={13} color={C.accent}>اسأل نزيه عنها</T></Pressable>
       </View>
     </View>
   );
@@ -109,22 +120,22 @@ export function Library() {
     return () => clearTimeout(t);
   }, [q]);
   return (
-    <Page title="مكتبة الأنظمة" sub={laws ? `${laws.length} نظاماً ولائحة` : undefined}>
+    <Page title="مكتبة الأنظمة" sub={laws ? `${ar(laws.length)} نظاماً ولائحة` : undefined}>
       <View style={st.searchWrap}>
         <ISearch size={20} color={C.sub} />
         <TextInput value={q} onChangeText={setQ} placeholder="ابحث في المواد: رشوة، مهلة الاعتراض…" placeholderTextColor={C.sub} style={st.search} returnKeyType="search" accessibilityLabel="بحث في الأنظمة" clearButtonMode="while-editing" />
-        {busy ? <ActivityIndicator color={C.green} /> : null}
+        {busy ? <ActivityIndicator color={C.accent} /> : null}
       </View>
       {hits ? (
         <FlatList data={hits} keyExtractor={(h, i) => h.lawId + h.title + i} renderItem={({ item }) => <ArticleCard h={item} />} contentContainerStyle={pad(ins)} keyboardShouldPersistTaps="handled"
           ListEmptyComponent={busy ? undefined : <T center color={C.sub}>ما لقيت مادة تطابق بحثك.</T>} />
       ) : !laws ? (
-        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.green} />}</View>
+        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.accent} />}</View>
       ) : (
         <FlatList data={laws} keyExtractor={(l) => l.id} contentContainerStyle={[pad(ins), { gap: 0 }]} keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => (
             <Pressable accessibilityRole="button" onPress={() => { tap(); nav.push({ name: 'law', id: item.id, title: item.name }); }} style={({ pressed }) => [st.lawRow, pressed && { opacity: 0.7 }]}>
-              <View style={st.flex}><T w="b" size={15}>{item.name}</T><T size={12} color={C.sub}>{item.count} مادة{item.year ? ` · ${item.year}` : ''}</T></View>
+              <View style={st.flex}><T w="b" size={15}>{item.name}</T><T size={12} color={C.sub}>{ar(item.count)} مادة{item.year ? ` · ${ar(item.year)}` : ''}</T></View>
             </Pressable>
           )} />
       )}
@@ -139,9 +150,9 @@ export function Law({ id, title }: { id: string; title: string }) {
   const load = useCallback(() => { setErr(''); getLaw(id).then((l) => setArts(l.articles)).catch(() => setErr('تعذّر تحميل النظام. تأكد من الإنترنت.')); }, [id]);
   useEffect(load, [load]);
   return (
-    <Page title={title} sub={arts ? `${arts.length} مادة` : undefined}>
+    <Page title={title} sub={arts ? `${ar(arts.length)} مادة` : undefined}>
       {!arts ? (
-        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.green} />}</View>
+        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.accent} />}</View>
       ) : (
         <FlatList data={arts} keyExtractor={(_, i) => String(i)} contentContainerStyle={pad(ins)} initialNumToRender={8} windowSize={7}
           renderItem={({ item, index }) => (
@@ -159,7 +170,7 @@ export function Law({ id, title }: { id: string; title: string }) {
 export function Saved() {
   const s = useStore(); const ins = useSafeAreaInsets();
   return (
-    <Page title="المحفوظات" sub={s.saved.length ? `${s.saved.length} مادة` : undefined}>
+    <Page title="المحفوظات" sub={s.saved.length ? `${ar(s.saved.length)} مادة` : undefined}>
       <FlatList data={s.saved} keyExtractor={(h) => h.id} renderItem={({ item }) => <ArticleCard h={item} />} contentContainerStyle={[pad(ins), { flexGrow: 1 }]}
         ListEmptyComponent={<View style={st.center}><T w="b" size={17} center>ما حفظت شيئاً للحين</T><T size={14} color={C.sub} center>اضغط علامة الحفظ على أي مادة في المكتبة أو في مادة اليوم.</T></View>} />
     </Page>
@@ -183,12 +194,12 @@ export function Quiz() {
   useEffect(load, [load]);
   const q = qs?.[i], finished = !!qs && i >= qs.length;
   return (
-    <Page title="اختبر نفسك" sub={qs && !finished ? `سؤال ${i + 1} من ${qs.length}` : undefined}>
+    <Page title="اختبر نفسك" sub={qs && !finished ? `سؤال ${ar(i + 1)} من ${ar(qs.length)}` : undefined}>
       {!qs ? (
-        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.green} />}</View>
+        <View style={st.center}>{err ? <><T center color={C.red}>{err}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></> : <ActivityIndicator color={C.accent} />}</View>
       ) : finished ? (
         <View style={[st.center, { gap: 10 }]}>
-          <T w="b" size={40} color={C.green} style={{ lineHeight: 56 }}>{score} / {qs.length}</T>
+          <T w="b" size={40} color={C.accent} style={{ lineHeight: 56 }}>{ar(score)} / {ar(qs.length)}</T>
           <T w="b" size={17} center>{score === qs.length ? 'ممتاز، كلها صح' : score >= qs.length / 2 ? 'جيد، وباقي لك شوي' : 'راجع المواد وجرّب مرة ثانية'}</T>
           <Btn label="اختبار جديد" onPress={load} style={{ alignSelf: 'stretch', marginTop: 10 }} />
           <Btn label="رجوع" kind="line" onPress={nav.pop} style={{ alignSelf: 'stretch' }} />
@@ -201,8 +212,8 @@ export function Quiz() {
               const right = pick !== null && k === q.a, wrong = pick === k && k !== q.a;
               return (
                 <Pressable key={k} accessibilityRole="button" disabled={pick !== null} onPress={() => { tap(); setPick(k); if (k === q.a) setScore((x) => x + 1); }}
-                  style={[st.opt, right && { backgroundColor: C.greenSoft, borderColor: C.green }, wrong && { backgroundColor: C.redSoft, borderColor: C.red }]}>
-                  <T w="s" size={15} style={st.flex}>{o}</T>{right ? <ICheck size={18} color={C.green} sw={2.4} /> : null}
+                  style={[st.opt, right && { backgroundColor: C.greenSoft, borderColor: C.ok }, wrong && { backgroundColor: C.redSoft, borderColor: C.red }]}>
+                  <T w="s" size={15} style={st.flex}>{o}</T>{right ? <ICheck size={18} color={C.ok} sw={2.4} /> : null}
                 </Pressable>
               );
             })}
@@ -218,7 +229,7 @@ export function Quiz() {
 export function Settings() {
   const s = useStore(); const ins = useSafeAreaInsets();
   const { dailyOn, hour } = s.settings;
-  const label = `${hour % 12 || 12}:00 ${hour < 12 ? 'صباحاً' : 'مساءً'}`;
+  const label = `${ar(hour % 12 || 12)}:٠٠ ${hour < 12 ? 'صباحاً' : 'مساءً'}`;
   const toggle = async (on: boolean) => { const ok = await s.setDailyReminder(on); if (on && !ok) Alert.alert('الإشعارات مقفلة', 'فعّل إشعارات نزيه من إعدادات الجهاز.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'فتح الإعدادات', onPress: () => Linking.openSettings() }]); };
   const wipe = () => Alert.alert('مسح بياناتي', 'تنحذف محادثاتك ومهلك ومحفوظاتك وسلسلتك من هذا الجهاز نهائياً.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'مسح', style: 'destructive', onPress: s.wipe }]);
   return (
@@ -233,9 +244,9 @@ export function Settings() {
             <View style={[st.rowBetween, { marginTop: 10 }]}>
               <T w="s" size={14}>وقت التذكير</T>
               <View style={st.hourRow}>
-                <Pressable accessibilityRole="button" accessibilityLabel="أبكر" onPress={() => s.setDailyReminder(true, (hour + 23) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.green}>−</T></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="أبكر" onPress={() => s.setDailyReminder(true, (hour + 23) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>−</T></Pressable>
                 <T w="b" size={15} style={{ minWidth: 96 }} center>{label}</T>
-                <Pressable accessibilityRole="button" accessibilityLabel="أبعد" onPress={() => s.setDailyReminder(true, (hour + 1) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.green}>+</T></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="أبعد" onPress={() => s.setDailyReminder(true, (hour + 1) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>+</T></Pressable>
               </View>
             </View>
           ) : null}
@@ -250,7 +261,7 @@ export function Settings() {
           <Btn label="سياسة الخصوصية" kind="line" small onPress={() => Linking.openURL(BASE + '/app/privacy.html')} style={{ marginTop: 10 }} />
         </View>
         <Btn label="مسح بياناتي من هذا الجهاز" kind="line" onPress={wipe} />
-        <T size={12} color={C.sub} center>نزيه · الإصدار 1.0.0</T>
+        <T size={12} color={C.sub} center>نزيه · الإصدار ١.٠.٠</T>
       </ScrollView>
     </Page>
   );
@@ -260,10 +271,13 @@ const st = StyleSheet.create({
   flex: { flex: 1 },
   label: { marginBottom: 6 },
   input: { minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: C.line2, backgroundColor: C.card, paddingHorizontal: 16, fontFamily: F.r, fontSize: 15, color: C.text, writingDirection: 'rtl' },
+  seg: { flexDirection: 'row', backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.line, padding: 4, gap: 4 },
+  segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: C.gold },
   chips: { flexDirection: 'row', gap: 8, marginTop: 10 },
   chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: C.line2, backgroundColor: C.card },
   pick: { borderRadius: 14, borderWidth: 2, borderColor: C.line, backgroundColor: C.card, padding: 14 },
-  pickOn: { borderColor: C.green, backgroundColor: C.greenSoft },
+  pickOn: { borderColor: C.accent, backgroundColor: C.greenSoft },
   result: { backgroundColor: C.green, borderRadius: 16, padding: 16 },
   card: { backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 14 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

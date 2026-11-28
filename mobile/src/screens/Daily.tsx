@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Pressable, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { C, T } from '../theme';
+import { C, T, ar } from '../theme';
 import { ICheck, IBookmark } from '../icons';
 import { Btn, tap, TAB_SPACE } from '../ui';
 import { useNav } from '../nav';
@@ -32,7 +32,7 @@ export default function DailyScreen() {
   return (
     <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: ins.top + 12, paddingBottom: TAB_SPACE + ins.bottom + 12, paddingHorizontal: 20, gap: 12 }} showsVerticalScrollIndicator={false}>
       <View>
-        <T w="b" size={26} color={C.green} style={{ lineHeight: 38 }}>نزيه اليومي</T>
+        <T w="b" size={26} color={C.gold} style={{ lineHeight: 38 }}>نزيه اليومي</T>
         <T size={13} color={C.sub}>مادة وسؤال كل يوم. دقيقتين وتكمل يومك.</T>
       </View>
 
@@ -41,8 +41,8 @@ export default function DailyScreen() {
           <T size={13} color={C.greenPale}>إنجاز اليوم</T>
           <T w="b" size={19} color={C.white}>{done === 2 ? 'أكملت يومك' : done === 1 ? 'باقي خطوة واحدة' : 'ابدأ بمادة اليوم'}</T>
         </View>
-        <View style={st.stat}><T w="b" size={22} color={C.goldSoft}>{s.liveStreak}</T><T size={11} color={C.greenPale}>أيام متواصلة</T></View>
-        <View style={st.stat}><T w="b" size={22} color={C.goldSoft}>{s.points}</T><T size={11} color={C.greenPale}>نقطة</T></View>
+        <View style={st.stat}><T w="b" size={22} color={C.gold}>{ar(s.liveStreak)}</T><T size={11} color={C.greenPale}>أيام متواصلة</T></View>
+        <View style={st.stat}><T w="b" size={22} color={C.gold}>{ar(s.points)}</T><T size={11} color={C.greenPale}>نقطة</T></View>
       </View>
 
       <View style={st.week}>
@@ -60,14 +60,14 @@ export default function DailyScreen() {
 
       {!d ? (
         <View style={st.card}>
-          {loading ? <ActivityIndicator color={C.green} /> : <><T center color={C.red} size={14}>{err || 'لا يوجد محتوى'}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></>}
+          {loading ? <ActivityIndicator color={C.accent} /> : <><T center color={C.red} size={14}>{err || 'لا يوجد محتوى'}</T><Btn label="حاول مرة ثانية" kind="line" small onPress={load} style={{ marginTop: 10 }} /></>}
         </View>
       ) : (
         <>
           {art ? (
             <View style={st.card}>
               <View style={st.rowBetween}>
-                <View style={st.kind}><T w="b" size={12} color={C.goldText2}>مادة اليوم · 10 نقاط</T></View>
+                <View style={st.kind}><T w="b" size={12} color={C.goldText2}>مادة اليوم · ١٠ نقاط</T></View>
                 <Pressable accessibilityRole="button" accessibilityLabel={s.isSaved(art) ? 'إزالة من المحفوظات' : 'حفظ المادة'} hitSlop={10} onPress={() => { tap(); s.toggleSaved(art); }} style={st.icoBtn}>
                   <IBookmark color={s.isSaved(art) ? C.gold : C.sub} />
                 </Pressable>
@@ -75,7 +75,7 @@ export default function DailyScreen() {
               <T size={15} selectable>{art.body}</T>
               <T size={12} color={C.sub} style={{ marginTop: 4 }}>{art.title} · {art.law}</T>
               <View style={st.btnRow}>
-                {read ? <View style={st.readTag}><ICheck size={16} color={C.green} sw={2.4} /><T w="b" size={13} color={C.green}>تمت القراءة</T></View> : <Btn label="قرأتها" small onPress={s.markRead} style={st.flex} />}
+                {read ? <View style={st.readTag}><ICheck size={16} color={C.ok} sw={2.4} /><T w="b" size={13} color={C.ok}>تمت القراءة</T></View> : <Btn label="قرأتها" small onPress={s.markRead} style={st.flex} />}
                 <Btn label="اسأل نزيه عنها" kind="line" small onPress={() => nav.push({ name: 'chat', seed: `اشرح لي ${art.title} من ${art.law} بكلام مبسط` })} style={st.flex} />
               </View>
             </View>
@@ -83,21 +83,21 @@ export default function DailyScreen() {
 
           {q ? (
             <View style={st.card}>
-              <View style={[st.kind, { alignSelf: 'flex-start' }]}><T w="b" size={12} color={C.goldText2}>سؤال اليوم · 20 نقطة</T></View>
+              <View style={[st.kind, { alignSelf: 'flex-start' }]}><T w="b" size={12} color={C.goldText2}>سؤال اليوم · ٢٠ نقطة</T></View>
               <T w="b" size={16} style={{ marginTop: 8 }}>{q.q}</T>
               <View style={{ gap: 8, marginTop: 10 }}>
                 {q.o.map((o, i) => {
                   const right = pick !== null && i === q.a, wrong = pick === i && i !== q.a;
                   return (
                     <Pressable key={i} accessibilityRole="button" disabled={pick !== null} onPress={() => { tap(); s.answer(i); }}
-                      style={[st.opt, right && { backgroundColor: C.greenSoft, borderColor: C.green }, wrong && { backgroundColor: C.redSoft, borderColor: C.red }]}>
+                      style={[st.opt, right && { backgroundColor: C.greenSoft, borderColor: C.ok }, wrong && { backgroundColor: C.redSoft, borderColor: C.red }]}>
                       <T w="s" size={15} style={st.flex}>{o}</T>
-                      {right ? <ICheck size={18} color={C.green} sw={2.4} /> : null}
+                      {right ? <ICheck size={18} color={C.ok} sw={2.4} /> : null}
                     </Pressable>
                   );
                 })}
               </View>
-              {pick !== null ? <T w="s" size={13} color={pick === q.a ? C.green : C.red} style={{ marginTop: 10 }}>{pick === q.a ? 'صح. ' : 'الجواب الصحيح مظلّل. '}{q.e}</T> : null}
+              {pick !== null ? <T w="s" size={13} color={pick === q.a ? C.ok : C.red} style={{ marginTop: 10 }}>{pick === q.a ? 'صح. ' : 'الجواب الصحيح مظلّل. '}{q.e}</T> : null}
             </View>
           ) : null}
         </>
@@ -109,7 +109,7 @@ export default function DailyScreen() {
           <Btn label="فعّل" small onPress={() => { s.setDailyReminder(true); }} />
         </View>
       ) : null}
-      <Btn label="اختبر نفسك: 5 أسئلة" kind="line" onPress={() => nav.push({ name: 'quiz' })} />
+      <Btn label="اختبر نفسك: ٥ أسئلة" kind="line" onPress={() => nav.push({ name: 'quiz' })} />
     </ScrollView>
   );
 }
@@ -122,7 +122,7 @@ const st = StyleSheet.create({
   wd: { alignItems: 'center', gap: 4 },
   wdot: { width: 30, height: 30, borderRadius: 15, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' },
   wdotOn: { backgroundColor: C.green },
-  wdotToday: { borderWidth: 2, borderColor: C.green, backgroundColor: C.card },
+  wdotToday: { borderWidth: 2, borderColor: C.accent, backgroundColor: C.card },
   card: { backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 14 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
   kind: { backgroundColor: C.goldSoft, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 2 },

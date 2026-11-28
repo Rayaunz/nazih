@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Pressable, StyleSheet, ViewStyle, StyleProp } from 'react-native';
+import { View, Pressable, StyleSheet, ViewStyle, StyleProp, Platform } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { C, T, shadow } from './theme';
+import { C, T, shadow, ar } from './theme';
 import { IBack, IHome, IChat, ISun, IClock, IMic } from './icons';
 import { useNav, Tab } from './nav';
 
@@ -11,13 +12,13 @@ export const tap = () => { Haptics.selectionAsync().catch(() => {}); };
 
 /** زر بمساحة لمس لا تقل عن 44 نقطة. */
 export function Btn({ label, onPress, kind = 'solid', style, disabled, small }: { label: string; onPress: () => void; kind?: 'solid' | 'line' | 'soft'; style?: StyleProp<ViewStyle>; disabled?: boolean; small?: boolean }) {
-  const bg = kind === 'solid' ? C.green : kind === 'soft' ? C.greenSoft : C.card;
+  const bg = kind === 'solid' ? C.gold : kind === 'soft' ? C.greenSoft : 'transparent';
   return (
     <Pressable
       accessibilityRole="button" disabled={disabled}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [st.btn, small && st.btnSmall, { backgroundColor: bg, borderColor: kind === 'line' ? C.green : bg, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 }, style]}>
-      <T w="b" size={small ? 13 : 15} color={kind === 'solid' ? C.white : C.green}>{label}</T>
+      style={({ pressed }) => [st.btn, small && st.btnSmall, { backgroundColor: bg, borderColor: kind === 'line' ? C.line2 : bg, transform: [{ scale: pressed ? 0.98 : 1 }], opacity: disabled ? 0.45 : pressed ? 0.8 : 1 }, style]}>
+      <T w="b" size={small ? 13 : 15} color={kind === 'solid' ? C.ink : C.accent}>{label}</T>
     </Pressable>
   );
 }
@@ -30,7 +31,7 @@ export function Page({ title, sub, right, children, tint }: { title: string; sub
     <View style={st.fill}>
       <View style={[st.head, { paddingTop: ins.top + 6, backgroundColor: tint || C.card }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="رجوع" hitSlop={6} onPress={() => { tap(); nav.pop(); }} style={st.back}>
-          <IBack color={C.green} sw={2} />
+          <IBack color={C.accent} sw={2} />
         </Pressable>
         <View style={st.flex}>
           <T w="b" size={17} numberOfLines={1}>{title}</T>
@@ -63,7 +64,7 @@ export const Ring = React.memo(function Ring({ size, stroke, value, track = C.li
 
 const TABS: { id: Tab; label: string; Icon: typeof IHome }[] = [
   { id: 'home', label: 'الرئيسية', Icon: IHome }, { id: 'threads', label: 'المحادثات', Icon: IChat },
-  { id: 'daily', label: 'اليومي', Icon: ISun }, { id: 'deadlines', label: 'المهل', Icon: IClock },
+  { id: 'daily', label: 'اليومي', Icon: ISun }, { id: 'deadlines', label: 'مواعيدي', Icon: IClock },
 ];
 /** الشريط السفلي العائم، والمايك في وسطه. */
 export const TabBar = React.memo(function TabBar() {
@@ -73,8 +74,8 @@ export const TabBar = React.memo(function TabBar() {
     const on = nav.tab === t.id;
     return (
       <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => { tap(); nav.setTab(t.id); }} style={st.tab}>
-        <t.Icon size={22} color={on ? C.goldSoft : C.greenPale} />
-        <T w={on ? 'b' : 'm'} size={11} color={on ? C.white : C.greenPale} style={st.tabLabel}>{t.label}</T>
+        <t.Icon size={22} color={on ? C.gold : C.sub} />
+        <T w={on ? 'b' : 'm'} size={11} color={on ? C.text : C.sub} style={st.tabLabel}>{t.label}</T>
       </Pressable>
     );
   };
@@ -83,7 +84,7 @@ export const TabBar = React.memo(function TabBar() {
       <View style={[st.bar, shadow]}>
         {TABS.slice(0, 2).map(item)}
         <Pressable accessibilityRole="button" accessibilityLabel="اسأل نزيه بصوتك" onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); nav.push({ name: 'chat', autoMic: true }); }} style={st.mic}>
-          <IMic size={26} color={C.green} />
+          <IMic size={26} color={C.ink} />
         </Pressable>
         {TABS.slice(2).map(item)}
       </View>
@@ -97,7 +98,17 @@ const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي�
 const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const fromIso = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-export const niceDate = (s: string) => { const d = fromIso(s); return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+export const niceDate = (s: string) => { const d = fromIso(s); return `${DAYS[d.getDay()]} ${ar(d.getDate())} ${MONTHS[d.getMonth()]} ${ar(d.getFullYear())}`; };
+/** التاريخ الهجري (تقويم أم القرى) كما يحسبه الجهاز. يرجع نصاً فارغاً إن لم يتوفر. */
+export const hijri = (s: string) => {
+  try {
+    const out = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-arab', { day: 'numeric', month: 'long', year: 'numeric' }).format(fromIso(s));
+    const y = Number(out.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).match(/\d{4}/)?.[0] || 0);
+    return y >= 1400 && y <= 1600 ? out.replace(/\s*هـ?\s*$/, '') + ' هـ' : '';
+  } catch { return ''; }
+};
+export const niceTime = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${ar(h % 12 || 12)}:${ar(String(m).padStart(2, '0'))} ${h < 12 ? 'ص' : 'م'}`; };
+export const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 export const addDays = (s: string, n: number) => { const d = fromIso(s); d.setDate(d.getDate() + n); return iso(d); };
 
 export function DateStepper({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -111,9 +122,9 @@ export function DateStepper({ value, onChange }: { value: string; onChange: (v: 
   };
   const col = (part: 'd' | 'm' | 'y', label: string, name: string, grow: number) => (
     <View style={[st.stepCol, { flex: grow }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`زيادة ${name}`} onPress={() => move(part, 1)} style={st.stepBtn}><T w="b" size={20} color={C.green}>+</T></Pressable>
-      <T w="b" size={17} center>{label}</T>
-      <Pressable accessibilityRole="button" accessibilityLabel={`إنقاص ${name}`} onPress={() => move(part, -1)} style={st.stepBtn}><T w="b" size={20} color={C.green}>−</T></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`زيادة ${name}`} onPress={() => move(part, 1)} style={st.stepBtn}><T w="b" size={20} color={C.accent}>+</T></Pressable>
+      <T w="b" size={17} center>{ar(label)}</T>
+      <Pressable accessibilityRole="button" accessibilityLabel={`إنقاص ${name}`} onPress={() => move(part, -1)} style={st.stepBtn}><T w="b" size={20} color={C.accent}>−</T></Pressable>
     </View>
   );
   return (
@@ -123,7 +134,30 @@ export function DateStepper({ value, onChange }: { value: string; onChange: (v: 
         {col('m', MONTHS[d.getMonth()], 'الشهر', 1.5)}
         {col('y', String(d.getFullYear()), 'السنة', 1.2)}
       </View>
-      <T size={13} color={C.sub} center style={{ marginTop: 6 }}>{niceDate(value)}</T>
+    </View>
+  );
+}
+
+/** اختيار التاريخ (ومعه الوقت اختيارياً): عجلة الآيفون، وتحتها الميلادي والهجري. */
+export function DatePick({ value, time, onChange, onTime }: { value: string; time?: string; onChange: (v: string) => void; onTime?: (t: string) => void }) {
+  const d = fromIso(value);
+  if (time) { const [h, m] = time.split(':').map(Number); d.setHours(h, m, 0, 0); }
+  const h = hijri(value);
+  return (
+    <View style={st.pick}>
+      {Platform.OS === 'ios' ? (
+        <DateTimePicker
+          value={d} mode={time ? 'datetime' : 'date'} display="spinner" locale="ar" themeVariant="dark" textColor={C.text} minuteInterval={5}
+          onChange={(_, nd) => { if (!nd) return; onChange(iso(nd)); if (time && onTime) onTime(hhmm(nd)); }}
+          style={st.wheel}
+        />
+      ) : (
+        <DateStepper value={value} onChange={onChange} />
+      )}
+      <View style={st.pickFoot}>
+        <T w="b" size={14} center>{niceDate(value)}{time ? ` · ${niceTime(time)}` : ''}</T>
+        {h ? <T size={13} color={C.gold} center>{h}</T> : null}
+      </View>
     </View>
   );
 }
@@ -135,11 +169,14 @@ const st = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   barWrap: { position: 'absolute', start: 0, end: 0, bottom: 0, paddingHorizontal: 16 },
-  bar: { height: 64, borderRadius: 32, backgroundColor: C.green, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
+  bar: { height: 64, borderRadius: 32, backgroundColor: C.card2, borderWidth: 1, borderColor: C.line2, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
   tab: { flex: 1, height: 60, alignItems: 'center', justifyContent: 'center' },
   tabLabel: { lineHeight: 16, marginTop: 2 },
-  mic: { width: 62, height: 62, borderRadius: 31, backgroundColor: C.goldSoft, alignItems: 'center', justifyContent: 'center', marginTop: -28, borderWidth: 4, borderColor: C.bg },
-  stepRow: { flexDirection: 'row', gap: 8 },
-  stepCol: { backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', paddingVertical: 2 },
+  mic: { width: 62, height: 62, borderRadius: 31, backgroundColor: C.gold, alignItems: 'center', justifyContent: 'center', marginTop: -28, borderWidth: 4, borderColor: C.bg },
+  pick: { backgroundColor: C.card, borderRadius: 18, borderWidth: 1, borderColor: C.line, overflow: 'hidden' },
+  wheel: { height: 170, alignSelf: 'stretch' },
+  pickFoot: { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, gap: 2 },
+  stepRow: { flexDirection: 'row', gap: 8, padding: 8 },
+  stepCol: { backgroundColor: C.card2, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', paddingVertical: 2 },
   stepBtn: { width: '100%', height: 44, alignItems: 'center', justifyContent: 'center' },
 });

@@ -3,7 +3,7 @@ import { View, Pressable, StyleSheet, FlatList, TextInput, KeyboardAvoidingView,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioRecorder, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
-import { C, T, F } from '../theme';
+import { C, T, F, ar } from '../theme';
 import { IMic, ISend, IStop, IPlay, IShare, IClock } from '../icons';
 import { Page, tap } from '../ui';
 import { useNav } from '../nav';
@@ -11,7 +11,7 @@ import { useStore, uid } from '../store';
 import { ask, transcribe, speak, Msg } from '../api';
 
 const MAX_REC = 60;      // ثانية
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const mmss = (s: number) => ar(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
 
 const Bubble = React.memo(function Bubble({ m, live, onTip, onSpeak, onRemind, speaking }: { m: Msg; live?: boolean; onTip: (t: string) => void; onSpeak: (m: Msg) => void; onRemind: () => void; speaking: boolean }) {
   if (m.role === 'user') {
@@ -28,15 +28,15 @@ const Bubble = React.memo(function Bubble({ m, live, onTip, onSpeak, onRemind, s
         <T size={15} selectable>{m.content}{live ? ' ▍' : ''}</T>
         {!live ? (
           <View style={st.actions}>
-            <Pressable accessibilityRole="button" accessibilityLabel={speaking ? 'إيقاف الصوت' : 'استمع للجواب'} onPress={() => onSpeak(m)} style={st.act}>{speaking ? <IStop size={18} color={C.green} /> : <IPlay size={18} color={C.green} />}<T w="s" size={12} color={C.green}>{speaking ? 'إيقاف' : 'استمع'}</T></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="ذكّرني بمهلة" onPress={onRemind} style={st.act}><IClock size={18} color={C.green} /><T w="s" size={12} color={C.green}>ذكّرني</T></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="شارك الجواب" onPress={() => { Share.share({ message: m.content + '\n\nمن تطبيق نزيه' }).catch(() => {}); }} style={st.act}><IShare size={18} color={C.green} /><T w="s" size={12} color={C.green}>شارك</T></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={speaking ? 'إيقاف الصوت' : 'استمع للجواب'} onPress={() => onSpeak(m)} style={st.act}>{speaking ? <IStop size={18} color={C.accent} /> : <IPlay size={18} color={C.accent} />}<T w="s" size={12} color={C.accent}>{speaking ? 'إيقاف' : 'استمع'}</T></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="ذكّرني بمهلة" onPress={onRemind} style={st.act}><IClock size={18} color={C.accent} /><T w="s" size={12} color={C.accent}>ذكّرني</T></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="شارك الجواب" onPress={() => { Share.share({ message: m.content + '\n\nمن تطبيق نزيه' }).catch(() => {}); }} style={st.act}><IShare size={18} color={C.accent} /><T w="s" size={12} color={C.accent}>شارك</T></Pressable>
           </View>
         ) : null}
       </View>
       {!live && m.tips?.length ? (
         <View style={st.tips}>
-          {m.tips.map((t) => (<Pressable key={t} accessibilityRole="button" onPress={() => onTip(t)} style={st.tip}><T w="s" size={13} color={C.green}>{t}</T></Pressable>))}
+          {m.tips.map((t) => (<Pressable key={t} accessibilityRole="button" onPress={() => onTip(t)} style={st.tip}><T w="s" size={13} color={C.accent}>{t}</T></Pressable>))}
         </View>
       ) : null}
     </View>
@@ -151,7 +151,7 @@ export default function Chat({ threadId, autoMic, seed }: { threadId?: string; a
             <View style={st.starters}>
               <T w="b" size={17} center>وش تبي تسأل عنه؟</T>
               {['كم مهلة الاعتراض على حكم المحكمة الإدارية؟', 'وش عقوبة الرشوة؟', 'كيف أبلّغ عن فساد؟'].map((q) => (
-                <Pressable key={q} accessibilityRole="button" onPress={() => { tap(); send(q); }} style={st.tip}><T w="s" size={14} color={C.green}>{q}</T></Pressable>
+                <Pressable key={q} accessibilityRole="button" onPress={() => { tap(); send(q); }} style={st.tip}><T w="s" size={14} color={C.accent}>{q}</T></Pressable>
               ))}
             </View>
           }
@@ -162,7 +162,7 @@ export default function Chat({ threadId, autoMic, seed }: { threadId?: string; a
             <>
               <Pressable accessibilityRole="button" accessibilityLabel="إلغاء التسجيل" onPress={() => stopRec(true)} style={st.cancel}><T w="s" size={14} color={C.red}>إلغاء</T></Pressable>
               <View style={st.recBox}><View style={st.dot} /><T w="b" size={16} color={C.red}>{mmss(secs)}</T><T size={13} color={C.sub}>أتكلم الآن، واضغط للإرسال</T></View>
-              <Pressable accessibilityRole="button" accessibilityLabel="إرسال التسجيل" onPress={() => stopRec()} style={[st.round, { backgroundColor: C.red }]}><ISend color={C.white} sw={2.2} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="إرسال التسجيل" onPress={() => stopRec()} style={[st.round, { backgroundColor: C.red }]}><ISend color={C.ink} sw={2.2} /></Pressable>
             </>
           ) : (
             <>
@@ -172,10 +172,10 @@ export default function Chat({ threadId, autoMic, seed }: { threadId?: string; a
                 accessibilityLabel="اكتب سؤالك"
               />
               {text.trim() ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="إرسال" disabled={busy} onPress={() => { tap(); send(text); }} style={[st.round, busy && { opacity: 0.5 }]}><ISend color={C.white} sw={2.2} /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="إرسال" disabled={busy} onPress={() => { tap(); send(text); }} style={[st.round, busy && { opacity: 0.5 }]}><ISend color={C.ink} sw={2.2} /></Pressable>
               ) : (
                 <Pressable accessibilityRole="button" accessibilityLabel="تسجيل سؤال صوتي" disabled={busy || hearing} onPress={startRec} style={[st.round, (busy || hearing) && { opacity: 0.5 }]}>
-                  {hearing ? <ActivityIndicator color={C.white} /> : <IMic color={C.white} />}
+                  {hearing ? <ActivityIndicator color={C.ink} /> : <IMic color={C.ink} />}
                 </Pressable>
               )}
             </>
@@ -203,7 +203,7 @@ const st = StyleSheet.create({
   err: { paddingHorizontal: 16, paddingBottom: 6 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 14, paddingTop: 10, backgroundColor: C.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
   input: { flex: 1, minHeight: 52, maxHeight: 130, borderRadius: 16, backgroundColor: C.bg, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, fontFamily: F.r, fontSize: 15, color: C.text, writingDirection: 'rtl' },
-  round: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
+  round: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.gold, alignItems: 'center', justifyContent: 'center' },
   recBox: { flex: 1, minHeight: 52, borderRadius: 16, backgroundColor: C.redSoft, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.red },
   cancel: { minHeight: 52, justifyContent: 'center', paddingHorizontal: 6 },

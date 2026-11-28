@@ -5,7 +5,7 @@ import { today } from './api';
 import * as notify from './notify';
 
 export type Thread = { id: string; title: string; at: number; msgs: Msg[] };
-export type Deadline = { id: string; title: string; due: string; note?: string; notif: string[] };
+export type Deadline = { id: string; title: string; due: string; note?: string; notif: string[]; kind?: 'deadline' | 'task'; time?: string; done?: boolean };
 export type DailyState = { day: number; data: Daily | null; read: boolean; pick: number | null };
 export type Saved = Hit & { id: string };
 export type Settings = { dailyOn: boolean; hour: number; minute: number; dailyId?: string };
@@ -26,7 +26,8 @@ type Store = State & {
   liveStreak: number;
   saveThread: (t: Thread) => void;
   removeThread: (id: string) => void;
-  addDeadline: (title: string, due: string, note?: string) => Promise<void>;
+  addDeadline: (title: string, due: string, note?: string, task?: { time: string }) => Promise<void>;
+  toggleDone: (id: string) => void;
   removeDeadline: (id: string) => void;
   setDailyData: (d: Daily) => void;
   markRead: () => void;
@@ -66,10 +67,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const saveThread = useCallback((t: Thread) => setS((p) => ({ ...p, threads: [t, ...p.threads.filter((x) => x.id !== t.id)].slice(0, 60) })), []);
   const removeThread = useCallback((id: string) => setS((p) => ({ ...p, threads: p.threads.filter((x) => x.id !== id) })), []);
-  const addDeadline = useCallback(async (title: string, due: string, note?: string) => {
-    const notif = (await notify.allowed(true)) ? await notify.scheduleDeadline(title, due) : [];
-    setS((p) => ({ ...p, deadlines: [...p.deadlines, { id: uid(), title, due, note, notif }].sort((a, b) => a.due.localeCompare(b.due)) }));
+  const addDeadline = useCallback(async (title: string, due: string, note?: string, task?: { time: string }) => {
+    const ok = await notify.allowed(true);
+    const notif = !ok ? [] : task ? await notify.scheduleTask(title, due, task.time) : await notify.scheduleDeadline(title, due);
+    const item: Deadline = { id: uid(), title, due, note, notif, kind: task ? 'task' : 'deadline', time: task?.time };
+    setS((p) => ({ ...p, deadlines: [...p.deadlines, item].sort((a, b) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || ''))) }));
   }, []);
+  const toggleDone = useCallback((id: string) => setS((p) => ({
+    ...p, deadlines: p.deadlines.map((d) => { if (d.id !== id) return d; if (!d.done) notify.cancel(d.notif); return { ...d, done: !d.done, notif: d.done ? d.notif : [] }; }),
+  })), []);
   const removeDeadline = useCallback((id: string) => setS((p) => {
     const d = p.deadlines.find((x) => x.id === id); if (d) notify.cancel(d.notif);
     return { ...p, deadlines: p.deadlines.filter((x) => x.id !== id) };
@@ -101,11 +107,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return {
       ...s, ready,
       liveStreak: s.lastDone >= t - 1 ? s.streak : 0,
-      saveThread, removeThread, addDeadline, removeDeadline, setDailyData, markRead, answer, toggleSaved,
+      saveThread, removeThread, addDeadline, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved,
       isSaved: (h: Hit) => s.saved.some((x) => savedKey(x) === savedKey(h)),
       setDailyReminder, wipe,
     };
-  }, [s, ready, saveThread, removeThread, addDeadline, removeDeadline, setDailyData, markRead, answer, toggleSaved, setDailyReminder, wipe]);
+  }, [s, ready, saveThread, removeThread, addDeadline, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved, setDailyReminder, wipe]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
