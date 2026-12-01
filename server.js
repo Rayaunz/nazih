@@ -429,7 +429,8 @@ async function chatWith(p, messages, stream, signal) {
    يُفعَّل بإضافة ANTHROPIC_API_KEY في Environment (والنموذج في CLAUDE_MODEL، الافتراضي claude-sonnet-5-5؛ والأدق والأبطأ claude-opus-5-5).
    يُنادى عبر واجهة Anthropic المتوافقة مع OpenAI، والتفكير فيها مفعّل تلقائياً في نماذج Claude 5، فيتأخر أول الكلام قليلاً.
    التعليمات والمرجع وفحص أرقام المواد كما هي. وإذا تعذّر Claude يجاوب نموذج OpenAI حتى لا يسكت نزيه. */
-const CLAUDE_KEY = process.env.ANTHROPIC_API_KEY || '', CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
+// v47.1: لو أُلصق مع المفتاح نص آخر (مثال curl كاملاً من لوحة Anthropic) يُؤخذ المفتاح وحده
+const CLAUDE_KEY = ((process.env.ANTHROPIC_API_KEY || '').match(/sk-ant-[A-Za-z0-9_-]{20,}/) || [''])[0], CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
 const CLAUDE_P = CLAUDE_KEY ? { name: 'alt', base: (process.env.CLAUDE_BASE_URL || 'https://api.anthropic.com/v1').replace(/\/+$/, ''), key: CLAUDE_KEY, model: CLAUDE_MODEL, style: null, tier: '' } : null;
 let altWarned = 0;
 async function chatCall(messages, stream, signal, brain = '') {
@@ -443,7 +444,7 @@ async function chatCall(messages, stream, signal, brain = '') {
       if (altWarned++ < 30) console.warn(`chat ${p.model} ${r.status}: ${why.slice(0, 200).replace(/\s+/g, ' ')} — answering with ${CHAT_MODEL}`);
     } catch (e) {
       if (last || e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
-      if (altWarned++ < 30) console.warn(`chat ${p.model}: ${e.message} — answering with ${CHAT_MODEL}`);
+      if (altWarned++ < 30) console.warn(`chat ${p.model}: ${String(e.message).replace(/\s+/g, ' ').replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***').slice(0, 200)} — answering with ${CHAT_MODEL}`);
     }
   }
 }
