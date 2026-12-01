@@ -1277,7 +1277,7 @@ http.createServer(async (req, res) => {
       const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress;
       if (!sameSite(req) && !appApi.isApp(req)) return sendJSON(res, 403, { error: 'forbidden' });
       if (rateLimited(ip)) return sendJSON(res, 429, { error: 'طلبات كثيرة، حاول بعد قليل' });
-      if (req.url.startsWith('/api/app/')) return await appApi.handle(req, res, { readBody, sendJSON, handleChat });
+      if (req.url.startsWith('/api/app/')) return await appApi.handle(req, res, { readBody, sendJSON, handleChat, chatCall });
       if (req.url.startsWith('/api/event')) return await handleEvent(req, res);
       if (req.url.startsWith('/api/ear-token')) return await handleLiveToken(req, res);
       if (req.url.startsWith('/api/ear-log')) return await handleLiveLog(req, res);

@@ -9,6 +9,7 @@
  *   POST /api/app/search  { q }                   بحث في المواد
  *   POST /api/app/daily   { day }                 مادة اليوم وسؤال اليوم
  *   POST /api/app/quiz                            خمسة أسئلة اختبار
+ *   POST /api/app/parse   { text, today }        موعد من كلام المستخدم أو من رسالة الموعد (جلسة، مهلة، مهمة)
  *
  * التطبيق يعرّف نفسه بالترويسة X-Nazih-App. لتغيير قيمتها: APP_KEY في Environment (وتُغيَّر في التطبيق معها).
  */
@@ -105,10 +106,71 @@ function daily(day) {
   };
 }
 
+// ---------- قراءة موعد من كلام أو رسالة ----------
+/* المستخدم يكتب أو يقول «عندي جلسة الأحد الجاي الساعة ١٠ في المحكمة الإدارية»، أو يلصق رسالة الموعد التي وصلته، فيرجع الخادم حقول الموعد
+   ليعبّي بها التطبيق النموذج (والمستخدم يراجعها قبل الحفظ). النموذج يستخرج ما ورد في النص فقط، والتواريخ تُحسب هنا لا في النموذج:
+   التاريخ الهجري يُحوَّل بتقويم أم القرى، و«بكرة» و«الأحد الجاي» تُحسب من تاريخ اليوم في جهاز المستخدم. */
+const PARSE_PROMPT = `أنت تستخرج بيانات موعد من نص عربي (كلام المستخدم أو رسالة موعد جلسة وصلته). أرجع JSON فقط بلا أي كلام آخر، بهذه الحقول:
+{"kind":"session|deadline|task","title":"","court":"","caseNo":"","greg":"","hijri":"","inDays":null,"weekday":null,"nextWeek":false,"time":"","note":""}
+- kind: session إذا كان جلسة أو موعداً في محكمة أو لجنة، deadline إذا كان مهلة أو آخر موعد (اعتراض، استئناف، تظلم، رد)، task لغير ذلك.
+- title: عنوان قصير بكلام المستخدم (مثل «جلسة دعوى بدل الترحيل»). لا تكتب فيه التاريخ ولا الوقت.
+- court: اسم المحكمة أو الدائرة أو الجهة إن ذُكر، وإلا فارغ. caseNo: رقم القضية أو الدعوى أو الطلب إن ذُكر (أرقام فقط)، وإلا فارغ.
+- greg: التاريخ الميلادي إن كُتب صريحاً بيومه وشهره، بصيغة YYYY-MM-DD. وإلا فارغ.
+- hijri: التاريخ الهجري إن كُتب صريحاً، بصيغة YYYY-MM-DD (السنة تبدأ بـ14). وإلا فارغ.
+- inDays: عدد الأيام من اليوم إن قال «اليوم» (0) أو «بكرة/غداً» (1) أو «بعد بكرة» (2) أو «بعد أسبوع» (7) أو «بعد N يوم». وإلا null.
+- weekday: رقم يوم الأسبوع إن ذُكر اسمه بلا تاريخ صريح: الأحد 0، الاثنين 1، الثلاثاء 2، الأربعاء 3، الخميس 4، الجمعة 5، السبت 6. وإلا null.
+- nextWeek: true إذا قال «الأسبوع الجاي/القادم» مع اليوم. وإلا false.
+- time: الوقت بصيغة 24 ساعة HH:MM إن ذُكر («10 الصباح» = 10:00، «3 العصر» = 15:00، «بعد المغرب» اتركه فارغاً). وإلا فارغ.
+- note: أي تفصيل آخر مفيد وقصير (مثل «عن بُعد» أو اسم الخصم). وإلا فارغ.
+لا تخترع شيئاً لم يرد في النص، ولا تحسب تاريخاً بنفسك.`;
+const pad2 = (x) => String(x).padStart(2, '0');
+const isoOf = (d) => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+let HFMT = null;
+/** هجري (أم القرى) إلى ميلادي: تقدير ثم بحث في الأيام المجاورة حتى يطابق التقويم. يرجع '' إن لم يطابق. */
+function hijriToGreg(hy, hm, hd) {
+  try {
+    HFMT = HFMT || new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const est = Date.UTC(622, 6, 19) + Math.round(((hy - 1) * 354.36707 + (hm - 1) * 29.530589 + (hd - 1)) * 86400000);
+    for (let k = -6; k <= 6; k++) {
+      const d = new Date(est + k * 86400000), p = {};
+      for (const x of HFMT.formatToParts(d)) if (x.type !== 'literal') p[x.type] = parseInt(x.value, 10);
+      if (p.year === hy && p.month === hm && p.day === hd) return isoOf(d);
+    }
+  } catch {}
+  return '';
+}
+function resolveParsed(j, todayIso) {
+  const okIso = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
+  const t0 = okIso(todayIso) ? new Date(todayIso + 'T00:00:00Z') : new Date(Math.floor((Date.now() + 3 * 3600000) / 86400000) * 86400000);
+  let due = '', from = '';
+  if (okIso(j.hijri) && /^14/.test(j.hijri)) { const [y, m, d] = j.hijri.split('-').map(Number); due = hijriToGreg(y, m, d); if (due) from = 'hijri'; }
+  if (!due && okIso(j.greg) && /^20/.test(j.greg)) { due = j.greg; from = 'greg'; }
+  if (!due && Number.isInteger(j.inDays) && j.inDays >= 0 && j.inDays <= 400) { due = isoOf(new Date(t0.getTime() + j.inDays * 86400000)); from = 'relative'; }
+  if (!due && Number.isInteger(j.weekday) && j.weekday >= 0 && j.weekday <= 6) {
+    let k = (j.weekday - t0.getUTCDay() + 7) % 7; if (k === 0) k = 7;          // «الأحد» واليوم أحد: الأحد القادم
+    if (j.nextWeek === true && k < 7 && j.weekday >= t0.getUTCDay()) k += 7;   // «الأسبوع الجاي» واليوم المذكور ما زال في هذا الأسبوع
+    due = isoOf(new Date(t0.getTime() + k * 86400000)); from = 'weekday';
+  }
+  const str = (x, n) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(j.time || '') ? j.time : '';
+  const kind = j.kind === 'session' || j.kind === 'deadline' || j.kind === 'task' ? j.kind : time ? 'task' : 'deadline';
+  return { kind, title: str(j.title, 80), court: str(j.court, 60), caseNo: str(j.caseNo, 30).replace(/[^\d٠-٩\/-]/g, ''), due, time, note: str(j.note, 120), from };
+}
+async function parseAppointment(text, todayIso, chatCall) {
+  const t0 = /^\d{4}-\d{2}-\d{2}$/.test(todayIso || '') ? todayIso : isoOf(new Date(Date.now() + 3 * 3600000));
+  const r = await chatCall([{ role: 'system', content: PARSE_PROMPT }, { role: 'user', content: `تاريخ اليوم: ${t0}\nالنص:\n"""\n${text}\n"""` }], false, AbortSignal.timeout(20000));
+  if (!r || !r.ok) throw new Error('parse upstream');
+  const data = await r.json();
+  const raw = String(data.choices?.[0]?.message?.content || '');
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('parse: no json');
+  return resolveParsed(JSON.parse(m[0]), t0);
+}
+
 // ---------- الطلبات ----------
 const isApp = (req) => req.headers['x-nazih-app'] === APP_KEY;
 
-async function handle(req, res, { readBody, sendJSON, handleChat }) {
+async function handle(req, res, { readBody, sendJSON, handleChat, chatCall }) {
   const url = req.url.split('?')[0];
   let body = {};
   try { body = JSON.parse((await readBody(req, 300000)).toString('utf8') || '{}'); } catch { return sendJSON(res, 400, { error: 'bad json' }); }
@@ -134,6 +196,12 @@ async function handle(req, res, { readBody, sendJSON, handleChat }) {
     if (q.trim().length < 2) return sendJSON(res, 200, { results: [] });
     return sendJSON(res, 200, { results: retrieve(q, '').slice(0, 12).map((c) => ({ lawId: c.e.law.id, law: c.e.law.name, title: c.e.a.title, body: c.e.a.body.slice(0, 1200) })) });
   }
+  if (url === '/api/app/parse') {                      // موعد من كلام المستخدم أو رسالة الموعد
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1500) : '';
+    if (text.length < 4) return sendJSON(res, 400, { error: 'اكتب الموعد أو الصق رسالته' });
+    try { return sendJSON(res, 200, await parseAppointment(text, typeof body.today === 'string' ? body.today : '', chatCall)); }
+    catch (e) { console.log('app-api parse:', String(e && e.message).slice(0, 120)); return sendJSON(res, 502, { error: 'تعذّر قراءة الموعد، عبّه يدوياً' }); }
+  }
   if (url === '/api/app/daily') return sendJSON(res, 200, daily(Number(body.day)));
   if (url === '/api/app/quiz') {                       // خمسة أسئلة عشوائية من بنك أسئلة الموقع
     const pool = D.quiz.slice(); const out = [];
@@ -143,4 +211,4 @@ async function handle(req, res, { readBody, sendJSON, handleChat }) {
   return sendJSON(res, 404, { error: 'not found' });
 }
 
-module.exports = { isApp, handle, contextFor, retrieve, daily, load };
+module.exports = { isApp, handle, contextFor, retrieve, daily, load, hijriToGreg, resolveParsed };
