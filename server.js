@@ -352,7 +352,7 @@ async function handleChat(req, res, pre) {            // pre: طلب جاهز م
   const killer = setTimeout(() => ac.abort(), 60_000);
   res.on('close', () => { clearTimeout(killer); if (!res.writableEnded) ac.abort(); });
   let r;
-  try { r = await chatCall(messages, stream, ac.signal); }
+  try { r = await chatCall(messages, stream, ac.signal, body.brain === 'claude' ? 'claude' : ''); }
   catch (e) { clearTimeout(killer); if (!res.headersSent && !res.destroyed) sendJSON(res, 504, { error: 'تأخر الرد، حاول مرة ثانية' }); return; }
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
@@ -425,10 +425,17 @@ async function chatWith(p, messages, stream, signal) {
   }
   return r;
 }
+/* v47 (تجريبي: ‎/?brain=claude‎): عقل Claude من Anthropic بدل نموذج OpenAI، لمن فتح هذا الرابط فقط. الموقع العادي لا يتغيّر.
+   يُفعَّل بإضافة ANTHROPIC_API_KEY في Environment (والنموذج في CLAUDE_MODEL، الافتراضي claude-sonnet-5-5؛ والأدق والأبطأ claude-opus-5-5).
+   يُنادى عبر واجهة Anthropic المتوافقة مع OpenAI، والتفكير فيها مفعّل تلقائياً في نماذج Claude 5، فيتأخر أول الكلام قليلاً.
+   التعليمات والمرجع وفحص أرقام المواد كما هي. وإذا تعذّر Claude يجاوب نموذج OpenAI حتى لا يسكت نزيه. */
+const CLAUDE_KEY = process.env.ANTHROPIC_API_KEY || '', CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
+const CLAUDE_P = CLAUDE_KEY ? { name: 'alt', base: (process.env.CLAUDE_BASE_URL || 'https://api.anthropic.com/v1').replace(/\/+$/, ''), key: CLAUDE_KEY, model: CLAUDE_MODEL, style: null, tier: '' } : null;
 let altWarned = 0;
-async function chatCall(messages, stream, signal) {
-  for (const p of CHAT_PROVIDERS) {
-    const last = p === CHAT_PROVIDERS[CHAT_PROVIDERS.length - 1];
+async function chatCall(messages, stream, signal, brain = '') {
+  const list = brain === 'claude' && CLAUDE_P ? [CLAUDE_P, ...CHAT_PROVIDERS.filter((p) => p.name === 'openai')] : CHAT_PROVIDERS;
+  for (const p of list) {
+    const last = p === list[list.length - 1];
     try {
       const r = await chatWith(p, messages, stream, signal);
       if (r.ok || last) return r;
@@ -1310,6 +1317,7 @@ http.createServer(async (req, res) => {
   console.log(`🔊 الصوت: ${TTS_PROVIDER}${TTS_PROVIDER === 'azure' ? ` (${AZ_VOICE} @ ${AZ_REGION})` : TTS_PROVIDER === 'elevenlabs' ? ` (${EL_VOICE}, ${EL_MODEL})` : ` (${TTS_VOICE})`}`);
   if (SCREEN_PROVIDER !== TTS_PROVIDER) console.log(`🔊 صوت الشاشة الرئيسية: ${SCREEN_PROVIDER}${SCREEN_PROVIDER === 'elevenlabs' ? ` (${EL_VOICE}, ${EL_MODEL})` : ''}`);
   console.log(LIVE_ON ? `👂 السمع الحي جاهز للتجربة: /?live=1 (${LIVE_MODEL}، ضوضاء ${LIVE_NOISE}، نهاية الكلام ${LIVE_VAD})` : 'ℹ️  السمع الحي موقوف (LIVE_LISTEN=0)');
+  console.log(CLAUDE_P ? `🧪 عقل Claude جاهز للتجربة: /?brain=claude (${CLAUDE_MODEL})` : 'ℹ️  عقل Claude غير مفعّل (أضف ANTHROPIC_API_KEY لتجربته على /?brain=claude)');
   console.log(`🧠 العقل: ${CHAT_PROVIDERS.map((p) => p.model).join(' ← احتياطي: ')}`);
   console.log(STATS_KEY ? `📊 لوحة الإحصائيات: /stats (${process.env.STATS_DIR ? 'حفظ دائم في ' + STATS_FILE : 'حفظ مؤقت: يُمسح عند إعادة النشر، نزّل نسخة من اللوحة'})` : 'ℹ️  لوحة الإحصائيات غير مفعّلة (أضف STATS_KEY)');
   if (!API_KEY) console.log('⚠️  لم يتم ضبط OPENAI_API_KEY — الموقع سيعمل لكن المساعد سيرد بإجابات محلية محدودة فقط.');

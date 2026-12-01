@@ -2415,7 +2415,7 @@ async function ask(text, item = null) {
     const fillT = null;
     try {
       const context = ctxFor(text); U = uohStart();
-      const r = await fetch(`${CONFIG.apiBase}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history, context, stream: true }), signal: (askAbort = new AbortController()).signal });
+      const r = await fetch(`${CONFIG.apiBase}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history, context, stream: true, ...(BRAIN ? { brain: BRAIN } : {}) }), signal: (askAbort = new AbortController()).signal });
       if (r.ok && r.body && (r.headers.get('content-type') || '').startsWith('text/plain')) {
         if (DEBUG) T.model = r.headers.get('x-chat') || '';
         // رد متدفق: ننطق أول جملة فور اكتمالها بدل انتظار الرد كله
@@ -2810,6 +2810,8 @@ let autoMic = null;
    - الموقع ما زال يقيس قوة الصوت بنفسه بحدود السمع العادي: كلام ضعيف أو بعيد (من حول الشاشة) لا يُعدّ سؤالاً، ويُحسب من ضجيج المكان.
    - إن تعذّر الاتصال أو انقطع ثلاث مرات يرجع الموقع للسمع العادي تلقائياً، ويُكتب السبب في سجل الخادم (‎/api/ear-log‎).
    - للتجربة في المكان: ‎?noise=near_field‎ أو ‎far_field‎ أو ‎off‎، ‎?eager=low‎ (ينتظر أطول) أو ‎high‎ (أسرع)، ‎?vad=server‎ (نهاية الكلام بالصمت فقط). ‎?noise=0‎ وأخواتها تلغي المحفوظ. */
+/* v47 (تجريبي): ‎?brain=claude‎ يجعل عقل هذا الجهاز Claude بدل نموذج OpenAI (يُحفظ في الجهاز)، و‎?brain=0‎ يرجعه. الخادم يرجع لنموذج OpenAI إن لم يكن Claude مفعّلاً. */
+const BRAIN = (() => { try { const q = params.get('brain'); if (q === 'claude') localStorage.setItem('nazih.brain', q); else if (q !== null) localStorage.removeItem('nazih.brain'); return localStorage.getItem('nazih.brain') === 'claude' ? 'claude' : ''; } catch { return params.get('brain') === 'claude' ? 'claude' : ''; } })();
 const LIVE = (() => { try { const q = params.get('live'); if (q === '1' || q === '0') localStorage.setItem('nazih.live', q); return localStorage.getItem('nazih.live') === '1'; } catch { return params.get('live') === '1'; } })();
 const LIVE_QS = (() => {
   const out = [];
