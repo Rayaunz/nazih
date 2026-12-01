@@ -9,7 +9,9 @@ export type Route =
   | { name: 'calc' }
   | { name: 'saved' }
   | { name: 'settings' }
-  | { name: 'addDeadline'; title?: string; due?: string; note?: string };
+  | { name: 'addDeadline'; title?: string; due?: string; note?: string; kind?: 'deadline' | 'task' | 'session'; time?: string; court?: string; caseNo?: string }
+  | { name: 'quickAdd'; autoMic?: boolean }
+  | { name: 'session'; id: string };
 
 export type Nav = { tab: Tab; setTab: (t: Tab) => void; push: (r: Route) => void; pop: () => void };
 export const NavCtx = createContext<Nav | null>(null);

@@ -22,12 +22,16 @@ export default function Deadlines() {
 
   const node = (x: Row, last: boolean, old = false) => {
     const t = old ? { c: C.sub, soft: C.card2 } : tone(x.left);
-    const task = x.d.kind === 'task';
+    const task = x.d.kind === 'task', session = x.d.kind === 'session';
+    const list = x.d.checklist || [], prep = list.filter((c) => c.done).length;
+    const tag = session ? (x.d.notif.length ? `جلسة · ${ar(x.d.notif.length)} ${x.d.notif.length === 1 ? 'تنبيه' : 'تنبيهات'}` : 'جلسة · بدون تنبيه') + (list.length ? ` · التحضير ${ar(prep)}/${ar(list.length)}` : '')
+      : task ? 'مهمة · تذكير في وقتها' : x.d.notif.length === 2 ? 'تذكير قبلها بثلاثة أيام وبيوم' : x.d.notif.length === 1 ? 'تذكير قبلها بيوم' : 'بدون تذكير';
     return (
-      <Pressable key={x.d.id} accessibilityRole="button" accessibilityHint="اضغط مطولاً للحذف" onLongPress={() => remove(x.d)} style={st.item}>
+      <Pressable key={x.d.id} accessibilityRole="button" accessibilityHint={session ? 'اضغط لفتح الجلسة، ومطولاً للحذف' : 'اضغط مطولاً للحذف'} onPress={session ? () => { tap(); nav.push({ name: 'session', id: x.d.id }); } : undefined} onLongPress={() => remove(x.d)} style={st.item}>
         <View style={st.when}>
           {old ? <T w="s" size={11} color={C.sub}>{x.d.done ? 'تمت' : 'انتهت'}</T>
             : x.left === 0 ? <T w="b" size={13} color={t.c}>اليوم</T>
+            : x.left === 1 ? <T w="b" size={13} color={t.c}>بكرة</T>
             : <><T w="b" size={22} color={t.c} style={{ lineHeight: 30 }}>{ar(x.left)}</T><T w="s" size={11} color={t.c}>{x.left <= 10 ? 'أيام' : 'يوماً'}</T></>}
         </View>
         <View style={st.rail}><View style={[st.dot, { backgroundColor: t.c }]} />{!last ? <View style={st.line} /> : null}</View>
@@ -37,8 +41,9 @@ export default function Deadlines() {
               <T w="b" size={16} color={old ? C.sub : C.text} style={x.d.done ? st.struck : undefined}>{x.d.title}</T>
               <T size={13} color={C.sub}>{niceDate(x.d.due)}{x.d.time ? ` · ${niceTime(x.d.time)}` : ''}</T>
               {hijri(x.d.due) ? <T size={12} color={old ? C.sub : C.gold}>{hijri(x.d.due)}</T> : null}
-              {x.d.note ? <T size={13} color={C.sub}>{x.d.note}</T> : null}
-              {!old ? <View style={[st.tag, { backgroundColor: t.soft }]}><T w="b" size={11.5} color={t.c}>{task ? 'مهمة · تذكير في وقتها' : x.d.notif.length === 2 ? 'تذكير قبلها بثلاثة أيام وبيوم' : x.d.notif.length === 1 ? 'تذكير قبلها بيوم' : 'بدون تذكير'}</T></View> : null}
+              {session && (x.d.court || x.d.caseNo) ? <T size={13} color={C.sub}>{[x.d.court, x.d.caseNo ? `قضية ${ar(x.d.caseNo)}` : ''].filter(Boolean).join(' · ')}</T> : null}
+              {x.d.note ? <T size={13} color={C.sub} numberOfLines={2}>{x.d.note}</T> : null}
+              {!old ? <View style={[st.tag, { backgroundColor: t.soft }]}><T w="b" size={11.5} color={t.c}>{tag}</T></View> : null}
             </View>
             {task ? (
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.d.done }} accessibilityLabel="تمت المهمة" hitSlop={8} onPress={() => { tap(); s.toggleDone(x.d.id); }} style={[st.check, x.d.done && st.checkOn]}>
@@ -53,13 +58,13 @@ export default function Deadlines() {
 
   return (
     <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: ins.top + 12, paddingBottom: TAB_SPACE + ins.bottom + 12, paddingHorizontal: 20, flexGrow: 1 }} showsVerticalScrollIndicator={false}>
-      <T w="b" size={26} color={C.gold} style={{ lineHeight: 38 }}>مهلي ومهامي</T>
-      <T size={13} color={C.sub} style={{ marginBottom: 14 }}>مواعيدك النظامية وتذكيرات مهامك على خط واحد.</T>
+      <T w="b" size={26} color={C.gold} style={{ lineHeight: 38 }}>مواعيدي</T>
+      <T size={13} color={C.sub} style={{ marginBottom: 14 }}>جلساتك ومهلك النظامية وتذكيرات مهامك على خط واحد.</T>
 
       {items.length === 0 ? (
         <View style={st.empty}>
           <T w="b" size={17} center>ما عندك شي مسجل</T>
-          <T size={14} color={C.sub} center>أضف موعد جلسة أو مهلة اعتراض أو تذكير مهمة.</T>
+          <T size={14} color={C.sub} center>قل لنزيه موعد جلستك أو الصق رسالته، وهو يسجّله ويذكّرك.</T>
         </View>
       ) : (
         <View>
@@ -73,7 +78,8 @@ export default function Deadlines() {
         </View>
       )}
       <View style={st.btns}>
-        <Btn label="أضف مهلة أو تذكير مهمة" onPress={() => nav.push({ name: 'addDeadline' })} />
+        <Btn label="إضافة سريعة بالكلام أو لصق الرسالة" onPress={() => nav.push({ name: 'quickAdd' })} />
+        <Btn label="أضف يدوياً: جلسة، مهلة، أو مهمة" kind="soft" onPress={() => nav.push({ name: 'addDeadline', kind: 'session' })} />
         <Btn label="حاسبة المهل" kind="line" onPress={() => nav.push({ name: 'calc' })} />
       </View>
     </ScrollView>

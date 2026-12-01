@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { C, T, shadow, ar } from '../theme';
 import { IMic, IBook, ICap, ICalc, IBookmark, IGear } from '../icons';
-import { Ring, tap, TAB_SPACE, niceDate } from '../ui';
+import { Ring, tap, TAB_SPACE, niceDate, niceTime } from '../ui';
 import { useNav, Route } from '../nav';
 import { useStore } from '../store';
 import { today } from '../api';
@@ -73,15 +73,15 @@ export default function Home() {
         <T w="b" size={13} color={C.accent}>{done === 2 ? 'عرض' : 'أكمل'}</T>
       </Pressable>
 
-      <Pressable accessibilityRole="button" onPress={() => { tap(); next ? nav.setTab('deadlines') : nav.push({ name: 'addDeadline' }); }} style={({ pressed }) => [st.strip, pressed && st.pressed]}>
+      <Pressable accessibilityRole="button" onPress={() => { tap(); next ? (next.d.kind === 'session' ? nav.push({ name: 'session', id: next.d.id }) : nav.setTab('deadlines')) : nav.push({ name: 'quickAdd' }); }} style={({ pressed }) => [st.strip, pressed && st.pressed]}>
         <View style={[st.badge, { backgroundColor: next && next.left <= 3 ? C.redSoft : C.greenSoft }]}>
           <T w="b" size={next ? 19 : 22} color={next && next.left <= 3 ? C.red : C.ok}>{next ? ar(next.left) : '+'}</T>
         </View>
         <View style={st.flex}>
-          <T w="b" size={15} numberOfLines={1}>{next ? next.d.title : 'أضف مهلة أو تذكير مهمة'}</T>
-          <T size={12} color={C.sub} numberOfLines={1}>{next ? (next.left === 0 ? 'اليوم · ' : next.left === 1 ? 'باقي يوم · ' : `باقي ${ar(next.left)} يوماً · `) + niceDate(next.d.due) : 'نزيه يذكّرك قبلها بثلاثة أيام وبيوم'}</T>
+          <T w="b" size={15} numberOfLines={1}>{next ? next.d.title : 'أضف جلسة أو مهلة بكلامك'}</T>
+          <T size={12} color={C.sub} numberOfLines={1}>{next ? (next.left === 0 ? 'اليوم · ' : next.left === 1 ? 'باقي يوم · ' : `باقي ${ar(next.left)} يوماً · `) + niceDate(next.d.due) + (next.d.time ? ` · ${niceTime(next.d.time)}` : '') : 'قلها لنزيه أو الصق رسالة الموعد، وهو يذكّرك'}</T>
         </View>
-        <T w="b" size={13} color={C.accent}>{next ? 'المهل' : 'أضف'}</T>
+        <T w="b" size={13} color={C.accent}>{next ? (next.d.kind === 'session' ? 'الجلسة' : 'المواعيد') : 'أضف'}</T>
       </Pressable>
     </ScrollView>
   );

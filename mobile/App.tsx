@@ -18,6 +18,7 @@ import DailyScreen from './src/screens/Daily';
 import Deadlines from './src/screens/Deadlines';
 import Chat from './src/screens/Chat';
 import { AddDeadline, Calc, Library, Law, Saved, Quiz, Settings } from './src/screens/Tools';
+import { QuickAdd, SessionDetail } from './src/screens/Sessions';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 // التطبيق عربي دائماً: الاتجاه من اليمين لليسار مهما كانت لغة الجهاز
@@ -43,7 +44,9 @@ function screen(r: Route) {
     case 'calc': return <Calc />;
     case 'saved': return <Saved />;
     case 'settings': return <Settings />;
-    case 'addDeadline': return <AddDeadline title={r.title} due={r.due} note={r.note} />;
+    case 'addDeadline': return <AddDeadline title={r.title} due={r.due} note={r.note} kind={r.kind} time={r.time} court={r.court} caseNo={r.caseNo} />;
+    case 'quickAdd': return <QuickAdd autoMic={r.autoMic} />;
+    case 'session': return <SessionDetail id={r.id} />;
   }
 }
 

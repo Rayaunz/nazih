@@ -6,41 +6,76 @@ import { IBookmark, ISearch, ICheck } from '../icons';
 import { Btn, Page, DatePick, tap, iso, addDays, niceDate, hijri } from '../ui';
 import { useNav } from '../nav';
 import { useStore } from '../store';
+import { REMIND } from '../notify';
 import { getLaws, getLaw, searchLaws, BASE, LawInfo, Article, Hit } from '../api';
 
 const pad = (ins: { bottom: number }) => ({ padding: 20, paddingBottom: ins.bottom + 24, gap: 14 });
 const Field = (p: React.ComponentProps<typeof TextInput>) => <TextInput placeholderTextColor={C.sub} {...p} style={[st.input, p.style]} />;
 
 /* ---------- إضافة مهلة ---------- */
-export function AddDeadline({ title: t0 = '', due: d0, note: n0 = '' }: { title?: string; due?: string; note?: string }) {
+/** قائمة التحضير الجاهزة للجلسة. */
+export const PREP = ['مراجعة ملف القضية وآخر محضر', 'تجهيز المذكرة أو الرد', 'المستندات والمرفقات', 'الوكالة أو خطاب التفويض', 'التأكد من مكان الجلسة أو رابطها'];
+type Mode = 'session' | 'deadline' | 'task';
+const MODES: { id: Mode; label: string }[] = [{ id: 'session', label: 'جلسة' }, { id: 'deadline', label: 'مهلة' }, { id: 'task', label: 'مهمة' }];
+export function AddDeadline({ title: t0 = '', due: d0, note: n0 = '', kind: k0, time: tm0, court: c0 = '', caseNo: cn0 = '' }: { title?: string; due?: string; note?: string; kind?: Mode; time?: string; court?: string; caseNo?: string }) {
   const nav = useNav(); const s = useStore(); const ins = useSafeAreaInsets();
+  const [mode, setMode] = useState<Mode>(k0 || 'deadline');
   const [title, setTitle] = useState(t0);
   const [note, setNote] = useState(n0);
-  const [due, setDue] = useState(d0 || addDays(iso(new Date()), 30));
+  const [court, setCourt] = useState(c0);
+  const [caseNo, setCaseNo] = useState(cn0);
+  const [due, setDue] = useState(d0 || addDays(iso(new Date()), k0 === 'session' ? 7 : k0 === 'task' ? 1 : 30));
+  const [time, setTime] = useState(tm0 || (k0 === 'session' ? '10:00' : '09:00'));
+  const [remind, setRemind] = useState<number[]>([1440, 120]);
+  const [prep, setPrep] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [task, setTask] = useState(false);
-  const [time, setTime] = useState('09:00');
-  const save = async () => { setSaving(true); await s.addDeadline(title.trim(), due, note.trim() || undefined, task ? { time } : undefined); nav.setTab('deadlines'); };
+  const session = mode === 'session', task = mode === 'task';
+  const flip = (m: number) => { tap(); setRemind((r) => (r.includes(m) ? r.filter((x) => x !== m) : [...r, m])); };
+  const save = async () => {
+    setSaving(true);
+    if (session) await s.addSession({ title: title.trim(), due, time, court: court.trim() || undefined, caseNo: caseNo.trim() || undefined, note: note.trim() || undefined, remind, checklist: prep ? PREP : [] });
+    else await s.addDeadline(title.trim(), due, note.trim() || undefined, task ? { time } : undefined);
+    nav.setTab('deadlines');
+  };
   return (
-    <Page title={task ? 'تذكير مهمة جديد' : 'مهلة أو موعد جديد'}>
+    <Page title={session ? 'جلسة جديدة' : task ? 'تذكير مهمة جديد' : 'مهلة أو موعد جديد'}>
       <KeyboardAvoidingView style={st.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={pad(ins)} keyboardShouldPersistTaps="handled">
           <View style={st.seg}>
-            {[{ t: false, label: 'مهلة أو موعد' }, { t: true, label: 'تذكير مهمة' }].map((o) => (
-              <Pressable key={o.label} accessibilityRole="radio" accessibilityState={{ selected: task === o.t }} onPress={() => { tap(); setTask(o.t); }} style={[st.segBtn, task === o.t && st.segOn]}>
-                <T w="b" size={14} color={task === o.t ? C.ink : C.sub}>{o.label}</T>
+            {MODES.map((o) => (
+              <Pressable key={o.id} accessibilityRole="radio" accessibilityState={{ selected: mode === o.id }} onPress={() => { tap(); setMode(o.id); }} style={[st.segBtn, mode === o.id && st.segOn]}>
+                <T w="b" size={14} color={mode === o.id ? C.ink : C.sub}>{o.label}</T>
               </Pressable>
             ))}
           </View>
-          <View><T w="s" size={13} color={C.sub} style={st.label}>العنوان</T><Field value={title} onChangeText={setTitle} placeholder={task ? 'مثل: أرسل المذكرة للمحامي' : 'مثل: مهلة الاعتراض على الحكم'} maxLength={80} accessibilityLabel="العنوان" /></View>
-          <View><T w="s" size={13} color={C.sub} style={st.label}>{task ? 'التاريخ والوقت' : 'التاريخ'}</T>
-            <DatePick value={due} onChange={setDue} time={task ? time : undefined} onTime={setTime} />
+          <View><T w="s" size={13} color={C.sub} style={st.label}>العنوان</T><Field value={title} onChangeText={setTitle} placeholder={session ? 'مثل: جلسة دعوى بدل الترحيل' : task ? 'مثل: أرسل المذكرة للمحامي' : 'مثل: مهلة الاعتراض على الحكم'} maxLength={80} accessibilityLabel="العنوان" /></View>
+          {session ? (
+            <View style={st.two}>
+              <View style={st.flex}><T w="s" size={13} color={C.sub} style={st.label}>المحكمة أو الدائرة</T><Field value={court} onChangeText={setCourt} placeholder="المحكمة الإدارية" maxLength={60} accessibilityLabel="المحكمة أو الدائرة" /></View>
+              <View style={st.caseCol}><T w="s" size={13} color={C.sub} style={st.label}>رقم القضية</T><Field value={caseNo} onChangeText={setCaseNo} placeholder="اختياري" maxLength={30} keyboardType="numbers-and-punctuation" accessibilityLabel="رقم القضية" /></View>
+            </View>
+          ) : null}
+          <View><T w="s" size={13} color={C.sub} style={st.label}>{mode === 'deadline' ? 'التاريخ' : 'التاريخ والوقت'}</T>
+            <DatePick value={due} onChange={setDue} time={mode === 'deadline' ? undefined : time} onTime={setTime} />
             <View style={st.chips}>
-              {(task ? [0, 1, 7] : [7, 30, 60]).map((n) => (<Pressable key={n} accessibilityRole="button" onPress={() => { tap(); setDue(addDays(iso(new Date()), n)); }} style={st.chip}><T w="s" size={13} color={C.accent}>{n === 0 ? 'اليوم' : n === 1 ? 'بكرة' : `بعد ${ar(n)} يوماً`}</T></Pressable>))}
+              {(session ? [1, 7, 14] : task ? [0, 1, 7] : [7, 30, 60]).map((n) => (<Pressable key={n} accessibilityRole="button" onPress={() => { tap(); setDue(addDays(iso(new Date()), n)); }} style={st.chip}><T w="s" size={13} color={C.accent}>{n === 0 ? 'اليوم' : n === 1 ? 'بكرة' : `بعد ${ar(n)} يوماً`}</T></Pressable>))}
             </View>
           </View>
-          <View><T w="s" size={13} color={C.sub} style={st.label}>ملاحظة (اختياري)</T><Field value={note} onChangeText={setNote} placeholder="رقم القضية، المحكمة…" maxLength={120} accessibilityLabel="ملاحظة" /></View>
-          <T size={12} color={C.sub}>{task ? 'يوصلك إشعار واحد في الوقت اللي اخترته.' : 'نزيه يرسل لك إشعاراً قبلها بثلاثة أيام وقبلها بيوم، الساعة ٩ صباحاً.'}</T>
+          {session ? (
+            <View><T w="s" size={13} color={C.sub} style={st.label}>ذكّرني</T>
+              <View style={st.wrap}>
+                {REMIND.map((r) => { const on = remind.includes(r.m); return (
+                  <Pressable key={r.m} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => flip(r.m)} style={[st.chip, on && st.chipOn]}><T w="s" size={13} color={on ? C.ink : C.accent}>{r.label}</T></Pressable>
+                ); })}
+              </View>
+              <View style={[st.card, st.rowBetween, { marginTop: 12 }]}>
+                <View style={st.flex}><T w="b" size={15}>قائمة تحضير جاهزة</T><T size={12} color={C.sub}>{ar(PREP.length)} بنود تأشّر عليها قبل الجلسة</T></View>
+                <Switch value={prep} onValueChange={setPrep} trackColor={{ true: C.green, false: C.line2 }} accessibilityLabel="قائمة تحضير جاهزة" />
+              </View>
+            </View>
+          ) : null}
+          <View><T w="s" size={13} color={C.sub} style={st.label}>ملاحظة (اختياري)</T><Field value={note} onChangeText={setNote} placeholder={session ? 'عن بُعد، اسم الخصم…' : 'رقم القضية، المحكمة…'} maxLength={120} accessibilityLabel="ملاحظة" /></View>
+          <T size={12} color={C.sub}>{session ? (remind.length ? 'يوصلك إشعار في كل وقت اخترته قبل الجلسة.' : 'بدون تنبيه: اختر وقتاً واحداً على الأقل ليذكّرك نزيه.') : task ? 'يوصلك إشعار واحد في الوقت اللي اخترته.' : 'نزيه يرسل لك إشعاراً قبلها بثلاثة أيام وقبلها بيوم، الساعة ٩ صباحاً.'}</T>
           <Btn label="حفظ" disabled={!title.trim() || saving} onPress={save} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -231,6 +266,8 @@ export function Settings() {
   const { dailyOn, hour } = s.settings;
   const label = `${ar(hour % 12 || 12)}:٠٠ ${hour < 12 ? 'صباحاً' : 'مساءً'}`;
   const toggle = async (on: boolean) => { const ok = await s.setDailyReminder(on); if (on && !ok) Alert.alert('الإشعارات مقفلة', 'فعّل إشعارات نزيه من إعدادات الجهاز.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'فتح الإعدادات', onPress: () => Linking.openSettings() }]); };
+  const bh = s.settings.briefHour ?? 7;
+  const brief = async (on: boolean) => { const ok = await s.setBrief(on); if (on && !ok) Alert.alert('الإشعارات مقفلة', 'فعّل إشعارات نزيه من إعدادات الجهاز.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'الإعدادات', onPress: () => Linking.openSettings() }]); };
   const wipe = () => Alert.alert('مسح بياناتي', 'تنحذف محادثاتك ومهلك ومحفوظاتك وسلسلتك من هذا الجهاز نهائياً.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'مسح', style: 'destructive', onPress: s.wipe }]);
   return (
     <Page title="الإعدادات">
@@ -247,6 +284,22 @@ export function Settings() {
                 <Pressable accessibilityRole="button" accessibilityLabel="أبكر" onPress={() => s.setDailyReminder(true, (hour + 23) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>−</T></Pressable>
                 <T w="b" size={15} style={{ minWidth: 96 }} center>{label}</T>
                 <Pressable accessibilityRole="button" accessibilityLabel="أبعد" onPress={() => s.setDailyReminder(true, (hour + 1) % 24, 0)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>+</T></Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+        <View style={st.card}>
+          <View style={st.rowBetween}>
+            <View style={st.flex}><T w="b" size={15}>ملخص الصباح</T><T size={12} color={C.sub}>إشعار بجلسات اليوم ومهامه وما اقترب من المهل، في الأيام اللي فيها مواعيد فقط</T></View>
+            <Switch value={!!s.settings.briefOn} onValueChange={brief} trackColor={{ true: C.green, false: C.line2 }} accessibilityLabel="ملخص الصباح" />
+          </View>
+          {s.settings.briefOn ? (
+            <View style={[st.rowBetween, { marginTop: 10 }]}>
+              <T w="s" size={14}>وقت الملخص</T>
+              <View style={st.hourRow}>
+                <Pressable accessibilityRole="button" accessibilityLabel="أبكر" onPress={() => s.setBrief(true, (bh + 23) % 24)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>−</T></Pressable>
+                <T w="b" size={15} style={{ minWidth: 96 }} center>{`${ar(bh % 12 || 12)}:٠٠ ${bh < 12 ? 'صباحاً' : 'مساءً'}`}</T>
+                <Pressable accessibilityRole="button" accessibilityLabel="أبعد" onPress={() => s.setBrief(true, (bh + 1) % 24)} style={st.hourBtn}><T w="b" size={18} color={C.accent}>+</T></Pressable>
               </View>
             </View>
           ) : null}
@@ -275,6 +328,10 @@ const st = StyleSheet.create({
   segBtn: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: C.gold },
   chips: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipOn: { backgroundColor: C.gold, borderColor: C.gold },
+  two: { flexDirection: 'row', gap: 10 },
+  caseCol: { width: 128 },
   chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: C.line2, backgroundColor: C.card },
   pick: { borderRadius: 14, borderWidth: 2, borderColor: C.line, backgroundColor: C.card, padding: 14 },
   pickOn: { borderColor: C.accent, backgroundColor: C.greenSoft },

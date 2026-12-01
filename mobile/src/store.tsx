@@ -5,10 +5,13 @@ import { today } from './api';
 import * as notify from './notify';
 
 export type Thread = { id: string; title: string; at: number; msgs: Msg[] };
-export type Deadline = { id: string; title: string; due: string; note?: string; notif: string[]; kind?: 'deadline' | 'task'; time?: string; done?: boolean };
+export type Check = { t: string; done: boolean };
+/** موعد على الخط الزمني: مهلة نظامية، أو تذكير مهمة، أو جلسة (لها محكمة ورقم قضية وتنبيهات متدرجة وقائمة تحضير). */
+export type Deadline = { id: string; title: string; due: string; note?: string; notif: string[]; kind?: 'deadline' | 'task' | 'session'; time?: string; done?: boolean; court?: string; caseNo?: string; remind?: number[]; checklist?: Check[] };
+export type SessionInput = { title: string; due: string; time: string; court?: string; caseNo?: string; note?: string; remind: number[]; checklist: string[] };
 export type DailyState = { day: number; data: Daily | null; read: boolean; pick: number | null };
 export type Saved = Hit & { id: string };
-export type Settings = { dailyOn: boolean; hour: number; minute: number; dailyId?: string };
+export type Settings = { dailyOn: boolean; hour: number; minute: number; dailyId?: string; briefOn?: boolean; briefHour?: number; briefIds?: string[] };
 type State = {
   threads: Thread[]; deadlines: Deadline[]; daily: DailyState; saved: Saved[];
   streak: number; lastDone: number; points: number; doneDays: number[]; settings: Settings;
@@ -27,6 +30,10 @@ type Store = State & {
   saveThread: (t: Thread) => void;
   removeThread: (id: string) => void;
   addDeadline: (title: string, due: string, note?: string, task?: { time: string }) => Promise<void>;
+  addSession: (x: SessionInput) => Promise<void>;
+  toggleCheck: (id: string, index: number) => void;
+  setNote: (id: string, note: string) => void;
+  setBrief: (on: boolean, hour?: number) => Promise<boolean>;
   toggleDone: (id: string) => void;
   removeDeadline: (id: string) => void;
   setDailyData: (d: Daily) => void;
@@ -45,10 +52,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [s, setS] = useState<State>(EMPTY);
   const [ready, setReady] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const briefRef = useRef<string[]>([]);       // إشعارات ملخص الصباح المجدولة الآن
 
   useEffect(() => {
     AsyncStorage.getItem(KEY).then((raw) => {
-      if (raw) { try { const p = JSON.parse(raw); setS({ ...EMPTY, ...p, settings: { ...EMPTY.settings, ...(p.settings || {}) } }); } catch {} }
+      if (raw) { try { const p = JSON.parse(raw); briefRef.current = Array.isArray(p.settings?.briefIds) ? p.settings.briefIds : []; setS({ ...EMPTY, ...p, settings: { ...EMPTY.settings, ...(p.settings || {}) } }); } catch {} }
     }).finally(() => setReady(true));
   }, []);
   useEffect(() => {
@@ -72,6 +80,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const notif = !ok ? [] : task ? await notify.scheduleTask(title, due, task.time) : await notify.scheduleDeadline(title, due);
     const item: Deadline = { id: uid(), title, due, note, notif, kind: task ? 'task' : 'deadline', time: task?.time };
     setS((p) => ({ ...p, deadlines: [...p.deadlines, item].sort((a, b) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || ''))) }));
+  }, []);
+  const byTime = (a: Deadline, b: Deadline) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || ''));
+  const addSession = useCallback(async (x: SessionInput) => {
+    const ok = await notify.allowed(true);
+    const notif = ok ? await notify.scheduleSession(x.title, x.due, x.time, x.remind, x.court) : [];
+    const item: Deadline = { id: uid(), kind: 'session', title: x.title, due: x.due, time: x.time, court: x.court, caseNo: x.caseNo, note: x.note, remind: x.remind, notif, checklist: x.checklist.map((t) => ({ t, done: false })) };
+    setS((p) => ({ ...p, deadlines: [...p.deadlines, item].sort(byTime) }));
+  }, []);
+  const toggleCheck = useCallback((id: string, index: number) => setS((p) => ({ ...p, deadlines: p.deadlines.map((d) => (d.id !== id || !d.checklist ? d : { ...d, checklist: d.checklist.map((c, i) => (i === index ? { ...c, done: !c.done } : c)) })) })), []);
+  const setNote = useCallback((id: string, note: string) => setS((p) => ({ ...p, deadlines: p.deadlines.map((d) => (d.id === id ? { ...d, note: note.trim() || undefined } : d)) })), []);
+  const setBrief = useCallback(async (on: boolean, hour?: number) => {
+    if (on && !(await notify.allowed(true))) { setS((p) => ({ ...p, settings: { ...p.settings, briefOn: false } })); return false; }
+    setS((p) => ({ ...p, settings: { ...p.settings, briefOn: on, briefHour: hour ?? p.settings.briefHour ?? 7 } }));
+    return true;
   }, []);
   const toggleDone = useCallback((id: string) => setS((p) => ({
     ...p, deadlines: p.deadlines.map((d) => { if (d.id !== id) return d; if (!d.done) notify.cancel(d.notif); return { ...d, done: !d.done, notif: d.done ? d.notif : [] }; }),
@@ -97,21 +119,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!on) { setS((p) => ({ ...p, settings: { ...p.settings, dailyOn: false, dailyId: undefined, hour: h, minute: m } })); return true; }
     if (!(await notify.allowed(true))) { setS((p) => ({ ...p, settings: { ...p.settings, dailyOn: false, dailyId: undefined } })); return false; }
     const dailyId = await notify.scheduleDaily(h, m);
-    setS((p) => ({ ...p, settings: { dailyOn: !!dailyId, hour: h, minute: m, dailyId } }));
+    setS((p) => ({ ...p, settings: { ...p.settings, dailyOn: !!dailyId, hour: h, minute: m, dailyId } }));
     return !!dailyId;
   }, [s.settings]);
-  const wipe = useCallback(() => { notify.cancel([s.settings.dailyId, ...s.deadlines.flatMap((d) => d.notif)]); setS(EMPTY); }, [s.settings.dailyId, s.deadlines]);
+  const wipe = useCallback(() => { notify.cancel([s.settings.dailyId, ...briefRef.current, ...s.deadlines.flatMap((d) => d.notif)]); briefRef.current = []; setS(EMPTY); }, [s.settings.dailyId, s.deadlines]);
+
+  /* ملخص الصباح: إشعار لكل يوم فيه موعد خلال الأسبوع القادم. يُعاد حسابه كلما تغيّرت المواعيد أو فُتح التطبيق، فيبقى الأسبوع القادم مغطّى. */
+  const briefKey = JSON.stringify(s.deadlines.map((d) => [d.id, d.due, d.time, d.done, d.title]));
+  const briefOn = !!s.settings.briefOn, briefHour = s.settings.briefHour ?? 7;
+  useEffect(() => {
+    if (!ready) return;
+    let dead = false;
+    const t = setTimeout(async () => {
+      const old = briefRef.current; briefRef.current = [];
+      await notify.cancel(old);
+      const ids = briefOn && (await notify.allowed(false)) ? await notify.scheduleBriefs(s.deadlines, briefHour) : [];
+      if (dead) { notify.cancel(ids); return; }
+      briefRef.current = ids;
+      setS((p) => ((p.settings.briefIds || []).join() === ids.join() ? p : { ...p, settings: { ...p.settings, briefIds: ids } }));
+    }, 900);
+    return () => { dead = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, briefKey, briefOn, briefHour]);
 
   const value = useMemo<Store>(() => {
     const t = today();
     return {
       ...s, ready,
       liveStreak: s.lastDone >= t - 1 ? s.streak : 0,
-      saveThread, removeThread, addDeadline, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved,
+      saveThread, removeThread, addDeadline, addSession, toggleCheck, setNote, setBrief, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved,
       isSaved: (h: Hit) => s.saved.some((x) => savedKey(x) === savedKey(h)),
       setDailyReminder, wipe,
     };
-  }, [s, ready, saveThread, removeThread, addDeadline, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved, setDailyReminder, wipe]);
+  }, [s, ready, saveThread, removeThread, addDeadline, addSession, toggleCheck, setNote, setBrief, toggleDone, removeDeadline, setDailyData, markRead, answer, toggleSaved, setDailyReminder, wipe]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

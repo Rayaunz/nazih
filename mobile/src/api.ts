@@ -28,6 +28,10 @@ export const getLaw = (id: string) => post<{ id: string; name: string; year: str
 export const searchLaws = (q: string) => post<{ results: Hit[] }>('/api/app/search', { q }).then((d) => d.results);
 export const getDaily = (day: number) => post<Daily>('/api/app/daily', { day });
 
+export type Parsed = { kind: 'session' | 'deadline' | 'task'; title: string; court: string; caseNo: string; due: string; time: string; note: string };
+/** يقرأ موعداً من كلام المستخدم أو من رسالة الموعد. `todayIso` تاريخ اليوم في الجهاز، لتُحسب منه «بكرة» و«الأحد الجاي». */
+export const parseAppointment = (text: string, todayIso: string) => post<Parsed>('/api/app/parse', { text, today: todayIso }, 25000);
+
 /** السطر الأخير الذي يبدأ بـ § يحمل سؤالين مقترحين للمتابعة. */
 export function splitReply(raw: string): { text: string; tips: string[] } {
   const [answer, extra = ''] = raw.split('§');
