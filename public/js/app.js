@@ -2373,6 +2373,7 @@ function exactBank(text) {
   return k.length >= 6 ? BANK.find((b) => key(b.q) === k) || null : null;
 }
 function ctxFor(text) { const c = retrieveContext(text); if (DEBUG) { T.ctx = lastCtxInfo; T.show(); } return c; }
+const HEAR_CHECK = /^(?:(?:يا )?نزيه |الو |هلا |مرحبا )?(?:هل )?(?:انت )?(?:تسمعني|تسمعنا|تسمعوني|سامعني|سامعنا|تسمع صوتي|سامع صوتي|تسمع|سامع|تسعي)(?: (?:يا )?نزيه| الحين| زين| كويس| صوتي)*$/;
 async function ask(text, item = null) {
   text = (text || '').trim();
   if (!text) return;
@@ -2405,10 +2406,13 @@ async function ask(text, item = null) {
   askCount++;
   let reply, suggestions = [], hit = item || exactBank(text), streamed = null;      // سؤال مطابق لسؤال معتمد: يُجاب بجوابه المعتمد كما هو
   const exact = hit ? null : lookupArticle(text);        // «المادة كذا من نظام كذا»: تُقرأ حرفياً من ملف الأنظمة
-  if (exact) { reply = exact + uohVerbatimNote(text); T.mark('exact'); T.mark('firstText'); }     // v39: تُقرأ كما هي، ثم توضيح جامعة حائل إن لزم
+  // v48: «هل تسمعني يا نزيه؟» (والسمع يكتبها أحياناً «هل تسعى نزيه؟») تجربة صوت لا سؤال: يُرد عليها فوراً ولا تُرسل للعقل
+  const heard = !hit && !exact && HEAR_CHECK.test(norm(text).replace(/[؟?!.,،:]/g, ' ').replace(/\s+/g, ' ').trim());
+  if (exact) { reply = exact + uohVerbatimNote(text); T.mark('exact'); T.mark('firstText'); }
+  else if (heard) { reply = 'إيه أسمعك زين. تفضّل، وش سؤالك؟'; T.mark('exact'); T.mark('firstText'); }     // v39: تُقرأ كما هي، ثم توضيح جامعة حائل إن لزم
   let U = null;                                          // v39: تبديل المسمى في هذا الجواب (UOH_TERMS)
-  track('q', { kind: hit ? 'bank' : exact ? 'exact' : 'ai', id: hit ? hit.id : '', src: takeSrc(), text: hit ? '' : text });
-  if (!hit && !exact) {
+  track('q', { kind: hit ? 'bank' : exact || heard ? 'exact' : 'ai', id: hit ? hit.id : '', src: takeSrc(), text: hit ? '' : text });
+  if (!hit && !exact && !heard) {
     // إذا تأخر الجواب قال نزيه كلمة واحدة («أبشر») فيعرف الزائر أنه سُمع، ثم يكمل بالجواب دون انقطاع. انظر CONFIG.ack
     let sp = early, firstSaid = false;
     if (sp) streamed = sp;
@@ -3543,6 +3547,8 @@ function makeWelcomeClip() {
       return true;
     },
     stop() { finish(false); },
+    ready(text) { return urls.has(text); },                                   // v48: مقطع هذه العبارة جاهز
+    pending() { return Object.keys(map).some((t) => !urls.has(t) && !dead.has(t)); },     // v48: ما زال مقطع يُنزَّل
     halt() { ctrl?.abort(); },          // زائر جاء: يُلغى تنزيل المقطع الجاري (يُعاد في الخمول التالي)
   };
 }
@@ -3552,6 +3558,15 @@ function attractSay() {
   if (!attractOn) return;
   attractT = setTimeout(attractSay, CONFIG.attractEverySeconds * 1000);
   if (busy || recState || speakingNow || didTalking || autoMic?.active || document.hidden) return;
+  /* v48 (ملاحظة: أول ترحيب نُطق والشفاه ساكنة): المقاطع تُنزَّل بعد فتح الصفحة واحداً واحداً، وكانت العبارة التي لم يجهز مقطعها تُنطق فوق
+     الصورة الثابتة. الآن تُختار أقرب عبارة مقطعها جاهز؛ وإن لم يجهز أي مقطع بعد ينتظر الترحيب قليلاً بدل أن يتكلم والوجه ساكن.
+     إن تعذّرت المقاطع كلها (ملف مفقود أو تالف) يرجع النطق فوق الصورة كما كان. */
+  if (welcomeClip && settings.voice) {
+    const L = CONFIG.attractLines.length; let pick = -1;
+    for (let k = 0; k < L; k++) { const j = (attractI + k) % L; if (welcomeClip.ready(CONFIG.attractLines[j])) { pick = j; break; } }
+    if (pick < 0 && welcomeClip.pending()) { clearTimeout(attractT); attractT = setTimeout(attractSay, 5000); return; }
+    if (pick >= 0) attractI = pick;
+  }
   const line = CONFIG.attractLines[attractI++ % CONFIG.attractLines.length];
   /* v37: صوت نزيه يمر بالصفحة نفسها: قبل أول لمسة يمنع المتصفح الصوت، فتبقى الدعوة مكتوبة فقط.
      (كانت العبارة تُرسل صامتة فيعلق نزيه «يتكلم» ويسكت الترحيب، ثم تُسمع العبارة دفعة واحدة عند أول لمسة) */
