@@ -8,6 +8,7 @@
  *
  * مفتاح OpenAI يبقى هنا في الخادم فقط ولا يصل للمتصفح أبداً.
  */
+const { captureError } = require('./instrument');   // مراقبة الأخطاء (Sentry): يجب أن يبقى أول سطر قبل أي مكتبة
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -1302,7 +1303,7 @@ http.createServer(async (req, res) => {
     serveStatic(req, res);
   } catch (e) {
     const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
-    if (!timeout) console.error(e);
+    if (!timeout) { console.error(e); captureError(e, { url: String(req.url || '').split('?')[0], method: req.method }); }
     if (!res.headersSent && !res.destroyed) sendJSON(res, timeout ? 504 : 500, { error: timeout ? 'تأخر الرد، حاول مرة ثانية' : 'خطأ في الخادم' });
   }
 }).listen(PORT, () => {
