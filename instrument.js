@@ -27,6 +27,8 @@ if (DSN) {
         Sentry.consoleLoggingIntegration({ levels: ['warn', 'error'] }),
       ],
     });
+    // سطر واحد عند كل تشغيل: ظهوره في Sentry يؤكد أن الربط يعمل بعد كل نشر
+    Sentry.logger.info('نزيه: بدأ الخادم', { node: process.version, commit: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) });
     console.log('🛰️  مراقبة الأخطاء (Sentry) مفعّلة');
   } catch (e) {
     Sentry = null;
