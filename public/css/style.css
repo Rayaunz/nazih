@@ -510,6 +510,16 @@ body.screen.did-on.waiting:not(.attract):not(.typing) #waitPill{display:flex;ali
 #waitPill .dots{padding:0}
 @keyframes waitIn{from{opacity:0}to{opacity:1}}
 body.waiting .mic-btn{animation:think 1.1s ease-in-out infinite}
-/* وضع Anam التجريبي (‎/?avatar=anam‎): إطار الصورة يختلف عن Simli، فتُخفى شعارات الجدار المضبوطة على إطاره ويبقى شعار الأعلى */
-body.anam #simliBox .wall-logo{display:none!important}
+/* وضع Anam التجريبي (‎/?avatar=anam‎): الشعاران الرسميان يُعرضان من الموقع فوق الفيديو، لا داخل صورة الأفتار
+   (Anam يحرّك الإطار كله ويقصّه طولياً أو عرضياً، فشعار مرسوم في الصورة يهتز أو يُقص).
+   الشاشة الطولية والجوال: الشعاران في الشريط العلوي كما هما. الشاشة العرضية: بطاقتان يمين ويسار الوجه على مستواه، مثل وضع lemon. */
+body.anam #simliBox .wall-logo,body.anam #simliBox.tall .wall-logo{display:none}
 body.anam #simliVideo,body.anam #simliPoster{object-position:50% 35%}
+@media (min-aspect-ratio:1/1) and (min-height:480px){
+  body.anam #simliBox{left:0;transform:none;width:100%}
+  body.anam #simliBox .wall-logo,body.anam #simliBox.tall .wall-logo{display:block;position:absolute;z-index:2;mix-blend-mode:normal;object-fit:contain;
+    top:24%;width:min(15vw,calc(30*var(--u)));height:auto;max-height:34%;
+    padding:calc(1.6*var(--u));border-radius:calc(3*var(--u));background:rgba(255,255,255,.92);box-shadow:0 calc(.8*var(--u)) calc(3*var(--u)) rgba(40,30,15,.22)}
+  body.anam #simliBox .wl-nazaha{left:16%;right:auto;transform:translateX(-50%)}
+  body.anam #simliBox .wl-uoh{right:16%;left:auto;transform:translateX(50%)}
+}
