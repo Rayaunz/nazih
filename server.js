@@ -835,6 +835,49 @@ async function handleSimliToken(req, res) {
   sendJSON(res, 200, { session_token: data.session_token });
 }
 
+// ---------- Anam: وجه حي تجريبي (الوضع ‎/?avatar=anam‎) ----------
+/* تجربة فقط، والموقع العادي ووضع lemon لا يتغيّران. Anam يحرّك الوجه على صوت نزيه (audio passthrough): لا يسمع ولا يجاوب ولا يولّد صوتاً.
+   المفتاح يبقى هنا في الخادم، والمتصفح يطلب «تذكرة جلسة» فقط ثم يرسل صوت نزيه إلى Anam بمكتبته (مثل وضع Simli تماماً).
+   المتغيرات (في Render فقط، لا في الكود):
+     ANAM_API_KEY       مفتاح Anam من lab.anam.ai (سري)
+     ANAM_AVATAR_ID     رقم الأفتار المصنوع من صورة نزيه في lab.anam.ai
+     ANAM_AVATAR_MODEL  (اختياري) الافتراضي cara-4.1-express
+     ANAM_MAX_SECONDS   (اختياري) أقصى مدة للجلسة الواحدة. بدونه يحكمها حد الخطة (المجانية 3 دقائق)
+     ANAM_DISCLOSURE=1  (اختياري) يُظهر Anam علامة «أفتار ذكاء اصطناعي» على الفيديو
+   Anam يحسب الدقائق من فتح الجلسة إلى إقفالها والسكوت يُحسب، فالشاشة تقفل الجلسة بعد السكوت (anamIdleSeconds في app.js).
+   رمز الشاشة: ANAM_CODE إن وُضع، وإلا SIMLI_CODE (نفس رابط ‎&code=‎). */
+const ANAM_KEY = process.env.ANAM_API_KEY || '';
+const ANAM_AVATAR = process.env.ANAM_AVATAR_ID || '';
+const ANAM_MODEL = process.env.ANAM_AVATAR_MODEL || 'cara-4.1-express';
+const ANAM_BASE = process.env.ANAM_BASE || 'https://api.anam.ai';
+const ANAM_MAX = Number(process.env.ANAM_MAX_SECONDS || 0);
+const ANAM_DISCLOSURE = /^(1|true|yes)$/i.test(process.env.ANAM_DISCLOSURE || '');
+const ANAM_CODE = process.env.ANAM_CODE || process.env.SIMLI_CODE || '';
+const ANAM_READY = !!(ANAM_KEY && ANAM_AVATAR);
+async function handleAnamToken(req, res) {
+  if (!ANAM_READY) return sendJSON(res, 503, { error: 'Anam غير مضبوط: أضف ANAM_API_KEY و ANAM_AVATAR_ID في Environment' });
+  const body = JSON.parse((await readBody(req, 2000)).toString('utf8') || '{}');
+  if (body.screen !== true) return sendJSON(res, 403, { error: 'وجه Anam التجريبي يُفتح بالرابط ‎/?avatar=anam‎ فقط' });
+  if (ANAM_CODE && body.code !== ANAM_CODE) return sendJSON(res, 403, { error: 'رمز الشاشة غير صحيح' });
+  const portrait = body.portrait === true, cara3 = ANAM_MODEL === 'cara-3';
+  const personaConfig = { name: 'Nazih', avatarId: ANAM_AVATAR, avatarModel: ANAM_MODEL, enableAudioPassthrough: true };
+  if (ANAM_MAX > 0) personaConfig.maxSessionLengthSeconds = ANAM_MAX;
+  const sessionOptions = {};
+  if (!cara3) { sessionOptions.videoWidth = portrait ? 768 : 1152; sessionOptions.videoHeight = portrait ? 1152 : 768; }   // Cara 4: طولي 768×1152 أو عرضي 1152×768
+  if (ANAM_DISCLOSURE) sessionOptions.showAIAvatarDisclosure = true;
+  const r = await fetch(`${ANAM_BASE}/v1/auth/session-token`, {
+    method: 'POST', headers: { Authorization: `Bearer ${ANAM_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientLabel: 'nazih-kiosk', personaConfig, ...(Object.keys(sessionOptions).length ? { sessionOptions } : {}) }), signal: withTimeout(20_000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.sessionToken) {
+    const why = typeof data.message === 'string' ? data.message : typeof data.error === 'string' ? data.error : JSON.stringify(data).slice(0, 300);
+    console.warn('Anam token:', r.status, why);
+    return sendJSON(res, 502, { error: why || `Anam ${r.status}` });
+  }
+  sendJSON(res, 200, { session_token: data.sessionToken });
+}
+
 // ---------- LemonSlice: وجه حي بديل للشاشة الرئيسية (الوضع ‎/?avatar=lemon‎) ----------
 /* LemonSlice يحرّك الوجه فقط على صوت نزيه: لا يسمع ولا يجاوب ولا يولّد صوتاً. العقل والصوت العربي كما هما.
    الطريقة الموثقة عندهم (websocket-livekit): الخادم يفتح جلسة بمفتاح LemonSlice، والمتصفح يرسل صوت نزيه إلى LemonSlice عبر WebSocket،
@@ -1289,6 +1332,7 @@ http.createServer(async (req, res) => {
       if (req.url.startsWith('/api/tts')) return await handleTTS(req, res);
       if (req.url.startsWith('/api/stt')) return await handleSTT(req, res);
       if (req.url.startsWith('/api/simli-token')) return await handleSimliToken(req, res);
+      if (req.url.startsWith('/api/anam-token')) return await handleAnamToken(req, res);
       if (req.url.startsWith('/api/lemon-token')) return await handleLemonToken(req, res);
       if (req.url.startsWith('/api/lemon-say')) return await handleLemonSay(req, res);
       if (req.url.startsWith('/api/lemon-ctl')) return await handleLemonCtl(req, res);
@@ -1309,6 +1353,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`✅ نزيه يعمل على: http://localhost:${PORT}`);
   if (SIMLI_PHONES) console.log(`✅ الوجه الحي مفعّل للجوالات أيضاً (تُقفل الجلسة بعد ${SIMLI_PHONE_IDLE} ثانية سكوت، وأقصاها ${SIMLI_PHONE_MAX} ثانية)`);
+  console.log(ANAM_READY ? `🧪 Anam جاهز للتجربة: /?avatar=anam (${ANAM_MODEL})` : `ℹ️  Anam غير مفعّل${ANAM_KEY ? ' — ينقص ANAM_AVATAR_ID' : ' (أضف ANAM_API_KEY و ANAM_AVATAR_ID لتجربته على /?avatar=anam)'}`);
   console.log(SIMLI_KEY && SIMLI_FACE ? '✅ Simli مضبوط (الوجه الحي للشاشة: /?avatar=simli)' : `ℹ️  Simli غير مفعّل${SIMLI_KEY ? ' — ينقص SIMLI_FACE_ID' : ''}`);
   console.log(LEMON_READY ? `✅ LemonSlice مضبوط (الوجه الحي للشاشة: /?avatar=lemon، الأفتار ${LEMON_AGENT}، الصوت ${LEMON_RELAY ? 'من الخادم مباشرة' : 'عبر المتصفح'}، Node ${process.version}${typeof WebSocket === 'function' ? '' : '، عميل WebSocket الداخلي'})` : `ℹ️  LemonSlice غير مفعّل${LEMON_KEY || LK_URL ? ' — ينقص: ' + [!LEMON_KEY && 'LEMONSLICE_API_KEY', !LK_URL && 'LIVEKIT_URL', !LK_KEY && 'LIVEKIT_API_KEY', !LK_SECRET && 'LIVEKIT_API_SECRET'].filter(Boolean).join('، ') : ''}`);
   // v35: الملفات الكبيرة تُضغط مسبقاً عند التشغيل، فلا ينتظر أول زائر بعد كل نشر ضغطها (الخادم المجاني بطيء المعالجة)

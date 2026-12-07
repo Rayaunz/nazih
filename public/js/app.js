@@ -126,6 +126,9 @@ const CONFIG = {
   // v38: أُلغي انتظار الوجه قبل الجواب (كان lemonConnectWait: 4). الجواب يبدأ فوراً بصوت واحد، والوجه يتولى الجواب التالي (speak في makeLemonAvatar)
   lemonIdleSeconds: 90,        // تُقفل جلسة LemonSlice بعد هذا السكوت (لا تُحسب دقائق والشاشة واقفة). v35: 90 (كان 120)
   lemonTouchSeconds: 10,       // v40 (البند 7): من تكلّم خلال هذه المدة من لمسه للشاشة تُفتح له جلسة LemonSlice مع أول كلمة (قبل اكتمال سؤاله). من لمس ولم يتكلم لا تُفتح له جلسة
+  anamVersion: '4.30.1',       // v48 (تجريبي، وضع anam فقط): مكتبة Anam للمتصفح، مثبّتة على إصدار محدد
+  anamIdleSeconds: 90,         // تُقفل جلسة Anam بعد هذا السكوت (Anam يحسب الدقائق من فتح الجلسة إلى إقفالها والسكوت يُحسب)
+  anamLagMs: 700,              // Anam يجمع 0.48 ثانية صوت قبل أن يبدأ الوجه بالكلام: يُؤخَّر «انتهى الكلام» بهذا القدر فلا يُفتح المايك على آخر كلمة. للضبط: ‎?anamlag=900‎
   simliConnectWait: 9,       // أقصى انتظار (ثوانٍ) لاتصال Simli قبل أن يُنطق الجواب بصورة نزيه
   greeting: 'يا هلا والله، حيّاك الله! أنا نزيه. وش بغيت تعرف عن النزاهة ومكافحة الفساد؟ اسألني، أو اختر من الأسئلة، أو قل: اختبرني.',
 };
@@ -878,6 +881,11 @@ function makeOwnAvatar() {
 function makeSimliAvatar(own) {
   const video = $('#simliVideo'), audio = $('#simliAudio');
   let client = null, connecting = null, sdk = null, fails = 0, token = 0, talkT = null, lastFail = 0;
+  /* v48 (تجريبي): ‎/?avatar=anam‎ يستعمل هذا المسار نفسه والمزوّد Anam بدل Simli (audio passthrough: الموقع يرسل صوت نزيه وAnam يحرّك الوجه).
+     الفروق كلها تحت ANAM: المكتبة، التذكرة (‎/api/anam-token‎)، إعلان نهاية الكلام (endSequence)، وإقفال الجلسة بعد السكوت من الشاشة. */
+  const ANAM = !!window.NAZIH_ANAM, WHO = ANAM ? 'Anam' : 'Simli';
+  let seqOpen = false, lastSend = 0, upAt = 0, watchT = null;
+  const anamLag = (() => { let v = CONFIG.anamLagMs; try { const q = params.get('anamlag'); if (q !== null) { if (/^\d{1,4}$/.test(q) && +q > 0) localStorage.setItem('nazih.anamlag', q); else localStorage.removeItem('nazih.anamlag'); } const sv = localStorage.getItem('nazih.anamlag'); if (sv) v = +sv; } catch {} return Math.max(0, Math.min(3000, v || 0)); })();
   const live = () => !!client;
   const wait = $('#simliWait'), poster = $('#simliPoster'), box = $('#simliBox'), pkey = () => 'nazih.poster.' + (innerHeight > innerWidth ? 'p' : 'l');
   const B = document.body.classList;
@@ -900,6 +908,12 @@ function makeSimliAvatar(own) {
   }
   async function loadSdk() {
     if (sdk) return sdk;
+    if (ANAM) {
+      for (const url of [`https://esm.sh/@anam-ai/js-sdk@${CONFIG.anamVersion}`, `https://cdn.jsdelivr.net/npm/@anam-ai/js-sdk@${CONFIG.anamVersion}/+esm`]) {
+        try { const m = await import(url); if (m.createClient) return (sdk = m); } catch (e) { console.warn('Anam SDK:', url, e?.message); }
+      }
+      throw new Error('تعذّر تحميل مكتبة Anam');
+    }
     let v = CONFIG.simliVersion;
     try { const q = params.get('simliv'); if (q && /^[\d.]+$/.test(q)) localStorage.setItem('nazih.simliv', q); v = localStorage.getItem('nazih.simliv') || v; } catch {}
     for (const url of [`https://esm.sh/simli-client@${v}`, `https://cdn.jsdelivr.net/npm/simli-client@${v}/+esm`]) {
@@ -907,33 +921,83 @@ function makeSimliAvatar(own) {
     }
     throw new Error('تعذّر تحميل مكتبة Simli');
   }
+  /* Anam: يفتح الجلسة ويرجع كائناً بواجهة SimliClient نفسها (sendAudioData / ClearBuffer / stop) فيبقى باقي المسار كما هو.
+     الفيديو يدخل ‎#simliVideo‎ (مكتوم)، والصوت يُسمع من ‎#simliAudio‎ فيتبع مستوى الصوت في الإعدادات. */
+  async function startAnam(m, tok) {
+    const ac = m.createClient(tok, { disableInputAudio: true });          // المايك عند الموقع، لا عند Anam
+    const E = m.AnamEvent || {}; let stream = null, closed = null;
+    const c = {
+      anam: true,
+      sendAudioData(u) { stream.sendAudioChunk(u); },
+      endSeq() { try { stream.endSequence(); } catch {} },
+      ClearBuffer() { try { ac.interruptPersona(); } catch {} try { stream.endSequence(); } catch {} },
+      stop() { try { Promise.resolve(ac.stopStreaming()).catch(() => {}); } catch {} },
+    };
+    const first = new Promise((res, rej) => {
+      ac.addListener(E.VIDEO_PLAY_STARTED || 'VIDEO_PLAY_STARTED', () => res());
+      closed = (code, why) => rej(new Error(`أغلق Anam الاتصال${code ? ' (' + code + ')' : ''}${why ? ': ' + why : ''}`));
+    });
+    first.catch(() => {});
+    ac.addListener(E.AUDIO_STREAM_STARTED || 'AUDIO_STREAM_STARTED', (ms) => { try { audio.srcObject = ms; audio.volume = settings.volume; audio.play?.()?.catch?.(() => {}); } catch {} });
+    ac.addListener(E.SERVER_WARNING || 'SERVER_WARNING', (w) => console.warn('Anam:', w));
+    ac.addListener(E.CONNECTION_CLOSED || 'CONNECTION_CLOSED', (code, why) => {
+      closed?.(code, why);
+      if (client === c) { client = null; seqOpen = false; playEnd = 0; setLive(false); face('idle'); console.log('Anam: انتهت الجلسة', code || '', why || ''); }
+    });
+    try {
+      await Promise.race([(async () => { await ac.streamToVideoElement('simliVideo'); await first; })(), sleep(20000).then(() => { throw new Error('انتهت مهلة الاتصال (قد تكون الشبكة تمنع البث المباشر)'); })]);
+      stream = ac.createAgentAudioInputStream({ encoding: 'pcm_s16le', sampleRate: 16000, channels: 1 });      // نفس صيغة ‎/api/tts-pcm‎
+    } catch (e) { c.stop(); throw e; }
+    return c;
+  }
+  /* Anam: (1) نهاية الكلام تُعلَن له صراحة حين يخلص ما أُرسل ولا جملة تالية في الطريق، وإلا بقي ينتظر بقية الصوت.
+            (2) الجلسة تُقفل بعد السكوت فلا تُحسب دقائق والشاشة واقفة، وتُفتح من جديد مع أول لمسة أو كلام. */
+  function anamWatch() {
+    clearInterval(watchT);
+    watchT = setInterval(() => {
+      const c = client; if (!c?.anam) { clearInterval(watchT); watchT = null; return; }
+      const now = performance.now();
+      if (seqOpen && now > playEnd + 150 && now - lastSend > 600) { seqOpen = false; c.endSeq(); }
+      let quiet = true; try { quiet = !busy && !speakingNow && !didTalking && !recState; } catch {}
+      if (quiet && !seqOpen && now - Math.max(upAt, lastSend, playEnd) > CONFIG.anamIdleSeconds * 1000) {
+        client = null; playEnd = 0; setLive(false); face('idle'); c.stop(); console.log('Anam: أُقفلت الجلسة بعد السكوت');
+      }
+    }, 150);
+  }
+  if (ANAM) addEventListener('pagehide', () => { try { client?.stop(); } catch {} });
   function connect() {
     if (client) return Promise.resolve(true);
     if (connecting) return connecting;
     if (fails >= 3 && performance.now() - lastFail < 120000) return Promise.resolve(false);     // بعد ثلاث محاولات فاشلة: استراحة دقيقتين
     B.add('simli-connecting'); face('connecting');
+    const upAt0 = performance.now();
     connecting = (async () => {
       try {
-        const { SimliClient, LogLevel } = await loadSdk();
+        const m = await loadSdk(), { SimliClient, LogLevel } = m;
         let code = ''; try { code = localStorage.getItem('nazih.code') || ''; } catch {}
-        const r = await fetch(`${CONFIG.apiBase}/api/simli-token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ portrait: innerHeight > innerWidth, code, screen: !!window.NAZIH_SCREEN }) });
+        const r = await fetch(`${CONFIG.apiBase}/api/${ANAM ? 'anam' : 'simli'}-token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ portrait: innerHeight > innerWidth, code, screen: !!window.NAZIH_SCREEN }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.session_token) throw new Error(d.error || 'token');
-        const c = new SimliClient(d.session_token, video, audio, null, LogLevel?.ERROR ?? LogLevel?.INFO);
+        let c;
+        if (ANAM) c = await startAnam(m, d.session_token);
+        else {
+        c = new SimliClient(d.session_token, video, audio, null, LogLevel?.ERROR ?? LogLevel?.INFO);
         c.on?.('stop', () => { if (client === c) { client = null; setLive(false); face('idle'); console.log('Simli: انتهت الجلسة'); } });
         c.on?.('error', (m) => console.warn('Simli:', m));
         // v31: مهلة للاتصال. بعض الشبكات (خصوصاً شبكات الجهات) تمنع البث المباشر فيبقى الاتصال معلّقاً بلا نهاية؛ بعد المهلة يكمل نزيه بصورته وصوته
         try { await Promise.race([c.start(), sleep(14000).then(() => { throw new Error('انتهت مهلة الاتصال (قد تكون الشبكة تمنع البث المباشر)'); })]); }
         catch (e) { try { c.stop?.(); } catch {} throw e; }
+        }
         client = c; fails = 0; audio.volume = settings.volume; setLive(true); grabPoster(); face('live');
+        if (ANAM) { seqOpen = false; upAt = performance.now(); anamWatch(); }
         if (ackMode() !== 'never') CONFIG.fillers.forEach((f) => pcmFetch(f));   // تجهيز كلمات الرد القصيرة مسبقاً
         if (window.NAZIH_SCREEN) setTimeout(warmAnswers, 5000);
-        if (DEBUG) { T.connect = 'simli ' + (performance.now() / 1000).toFixed(1) + 's (sdk ' + (localStorage.getItem('nazih.simliv') || CONFIG.simliVersion) + ')'; T.show(); }
+        if (DEBUG) { T.connect = ANAM ? `anam connected in ${((performance.now() - upAt0) / 1000).toFixed(1)}s (sdk ${CONFIG.anamVersion}, lag ${anamLag})` : 'simli ' + (performance.now() / 1000).toFixed(1) + 's (sdk ' + (localStorage.getItem('nazih.simliv') || CONFIG.simliVersion) + ')'; T.show(); }
         return true;
       } catch (e) {
-        console.warn('Simli connect:', e?.message || e); fails++; lastFail = performance.now(); setLive(false); B.add('simli-off');   // تعذّر الوجه الحي: تظهر صورة نزيه ليكمل بها
+        console.warn(WHO + ' connect:', e?.message || e); fails++; lastFail = performance.now(); setLive(false); B.add('simli-off');   // تعذّر الوجه الحي: تظهر صورة نزيه ليكمل بها
         face('off', String(e?.message || e));
-        if (DEBUG) { T.connect = 'simli FAILED: ' + String(e?.message || e).slice(0, 60); T.show(); setStatus('Simli: ' + (e?.message || e), 'err'); }
+        if (DEBUG) { T.connect = WHO.toLowerCase() + ' FAILED: ' + String(e?.message || e).slice(0, 60); T.show(); setStatus(WHO + ': ' + (e?.message || e), 'err'); }
         return false;
       } finally { connecting = null; B.remove('simli-connecting'); }
     })();
@@ -997,7 +1061,8 @@ function makeSimliAvatar(own) {
         via = 'own';
         const PRE = 12800, send = (u) => {                                                         // 12800 بايت = 0.4 ثانية (v34: كان 0.7)
           for (let i = 0; i < u.length; i += 6000) client.sendAudioData(u.slice(i, i + 6000));
-          if (!total && u.length) { t0 = Math.max(performance.now(), playEnd); audio.volume = settings.volume; own.emit('TALKING'); stopTalk(); }   // يبدأ بعد نهاية ما سبقه عند الوجه
+          if (!total && u.length) { t0 = Math.max(performance.now() + (client.anam && !seqOpen ? anamLag : 0), playEnd); audio.volume = settings.volume; own.emit('TALKING'); stopTalk(); }   // يبدأ بعد نهاية ما سبقه عند الوجه
+          if (client.anam && u.length) { seqOpen = true; lastSend = performance.now(); }
           total += u.length;
         };
         const flush = () => { const h = hold; hold = []; held = 0; h.forEach(send); };
@@ -1031,13 +1096,13 @@ function makeSimliAvatar(own) {
          -1 = المقطع نُطق بالصوت الاحتياطي، فيُنتظر انتهاؤه بالطريقة المعتادة. */
       leadMs() { return via === 'simli' && client ? Math.max(0, playEnd - performance.now() - 450) : -1; },
       interrupt() {
-        token++; stopTalk(); playEnd = 0;
+        token++; stopTalk(); playEnd = 0; seqOpen = false;
         try { client?.ClearBuffer(); } catch {}
         own.functions.interrupt();
       },
       toggleMicState() {}, reconnect: connect, connect,
     },
-    stop() { const c = client; client = null; playEnd = 0; setLive(false); try { c?.stop(); } catch {} },
+    stop() { const c = client; client = null; playEnd = 0; seqOpen = false; setLive(false); try { c?.stop(); } catch {} },
   };
 }
 /* ---------------- وجه LemonSlice الحي (‎/?avatar=lemon‎، للشاشة الرئيسية) ----------------

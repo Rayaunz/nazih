@@ -510,3 +510,6 @@ body.screen.did-on.waiting:not(.attract):not(.typing) #waitPill{display:flex;ali
 #waitPill .dots{padding:0}
 @keyframes waitIn{from{opacity:0}to{opacity:1}}
 body.waiting .mic-btn{animation:think 1.1s ease-in-out infinite}
+/* وضع Anam التجريبي (‎/?avatar=anam‎): إطار الصورة يختلف عن Simli، فتُخفى شعارات الجدار المضبوطة على إطاره ويبقى شعار الأعلى */
+body.anam #simliBox .wall-logo{display:none!important}
+body.anam #simliVideo,body.anam #simliPoster{object-position:50% 35%}
