@@ -510,3 +510,25 @@ body.screen.did-on.waiting:not(.attract):not(.typing) #waitPill{display:flex;ali
 #waitPill .dots{padding:0}
 @keyframes waitIn{from{opacity:0}to{opacity:1}}
 body.waiting .mic-btn{animation:think 1.1s ease-in-out infinite}
+
+/* ===== v49 (تجريبي): شريط الأسئلة المتحرك ‎?ticker=1‎ — لا يؤثر على الموقع العادي ===== */
+body.ticker #carousel{display:none}
+body.ticker.did-on{--dock:calc(33*var(--u))}
+body.ticker .carousel-wrap{-webkit-mask-image:none;mask-image:none}
+body.ticker:not(.did-on) .carousel-wrap{height:calc(33*var(--u))}
+#ticker{width:100%;direction:ltr;display:flex;flex-direction:column;justify-content:center;gap:calc(1.3*var(--u));overflow:hidden}
+.tk-line{overflow:hidden}
+.tk-track{display:flex;gap:calc(1.6*var(--u));width:max-content;padding-inline-end:calc(1.6*var(--u));animation:tk-go 70s linear infinite;will-change:transform}
+.tk-track.rev{animation-direction:reverse}
+#ticker.paused .tk-track{animation-play-state:paused}
+@keyframes tk-go{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+#ticker .chip{direction:rtl;width:auto;max-width:none;white-space:nowrap;min-height:calc(9*var(--u));scroll-snap-align:none;background:#fff}
+#ticker .chip.on{background:var(--green);border-color:transparent;color:#fff}
+#ticker .chip.on svg{color:#f3deA0}
+body.ticker.did-on.ptt .mic-zone{right:50%;transform:translateX(50%)}
+body.ticker.did-on.ptt .ptt-label{right:50%;transform:translateX(50%);font-size:calc(3.2*var(--u)*var(--fs));padding:calc(.9*var(--u)) calc(3.4*var(--u))}
+@media (min-aspect-ratio:1/1){ body.ticker.did-on{--dock:calc(29*var(--u))} #ticker .chip{min-height:calc(8*var(--u))} }
+@media (prefers-reduced-motion:reduce){ .tk-line{overflow-x:auto} }
+/* الزر في الوسط: بطاقة الجواب بعرض الشاشة وفوق الزر */
+body.ticker.did-on.ptt #caption{margin-right:var(--side);margin-left:var(--side);margin-bottom:calc(25*var(--u))}
+@media (min-aspect-ratio:1/1){ body.ticker.did-on.ptt #caption{margin-inline:max(var(--side),calc((100vw - 150*var(--u))/2));margin-bottom:calc(23*var(--u))} }

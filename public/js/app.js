@@ -248,6 +248,11 @@ try {
   if (ag === '1' || ag === '0') localStorage.setItem('nazih.agc', ag);
   if (localStorage.getItem('nazih.agc') === '0') CONFIG.micAgc = false;
 } catch {}
+/* v49 (تجريبي): ‎?ticker=1‎ يعرض الأسئلة شريطاً متحركاً (ثلاثة صفوف) بدل البطاقات المسحوبة، ويخفي رمز QR، ويجعل السمع بزر «سولف مع نزيه».
+   لا يُحفظ في الجهاز: يعمل فقط ما دام في الرابط، والموقع العادي لا يتغيّر. */
+const TICKER = params.get('ticker') === '1';
+if (TICKER) { CONFIG.handsFree = false; document.body.classList.add('ticker', 'no-qr'); }
+const TALK_LABEL = 'سولف مع نزيه .. اضغط هنا';
 const buzz = (ms = 10) => { try { navigator.vibrate?.(ms); } catch {} };
 /* توحيد الحروف العربية للمقارنة: بدون تشكيل، والهمزات ألف، والتاء المربوطة هاء */
 const norm = (s) => String(s || '').replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase();
@@ -739,7 +744,7 @@ setInterval(() => {                         // أثناء كلام نزيه: ا�
   micBtn.classList.toggle('stop', on);
   $('#pttLabel').textContent = on ? stopLabel() : waitingNow() ? WAIT_TEXT : pttIdleLabel();
 }, 200);
-const pttIdleLabel = () => (HOLD ? 'اضغط مع الاستمرار وتكلّم' : autoMic && audioCtx?.state === 'running' ? 'تكلّم مباشرة.. أنا أسمعك' : CONFIG.handsFree ? 'المس الشاشة لتفعيل الاستماع' : 'اضغط للتحدث');
+const pttIdleLabel = () => (HOLD ? 'اضغط مع الاستمرار وتكلّم' : autoMic && audioCtx?.state === 'running' ? 'تكلّم مباشرة.. أنا أسمعك' : CONFIG.handsFree ? 'المس الشاشة لتفعيل الاستماع' : TICKER ? TALK_LABEL : 'اضغط للتحدث');
 function muteDid() { try { Promise.resolve(did?.functions.toggleMicState(true)).catch(() => {}); } catch {} }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitDidDone(len) {            // ينتظر حتى ينتهي نزيه من نطق المقطع
@@ -763,7 +768,7 @@ function setMic(open) {
   micOpen = open; clearTimeout(micTimer);
   try { Promise.resolve(did?.functions.toggleMicState(!open)).catch(() => {}); } catch {}   // true = كتم
   micBtn.classList.toggle('listening', open);
-  $('#pttLabel').textContent = open ? 'أسمعك... تكلّم الآن، واضغط عند الانتهاء' : 'اضغط للتحدث';
+  $('#pttLabel').textContent = open ? 'أسمعك... تكلّم الآن، واضغط عند الانتهاء' : TICKER ? TALK_LABEL : 'اضغط للتحدث';
   if (open) micTimer = setTimeout(() => setMic(false), CONFIG.talkMaxSeconds * 1000);
 }
 
@@ -2604,6 +2609,50 @@ carousel.addEventListener('scroll', () => {
   if (i !== lastSnap) { lastSnap = i; buzz(6); }
 }, { passive: true });
 
+/* ---------------- v49 (تجريبي): شريط الأسئلة المتحرك (‎?ticker=1‎) ----------------
+   ثلاثة صفوف تمشي وحدها، وكل صف عكس اتجاه الذي فوقه. الزائر يلمس أي سؤال فيجاوبه نزيه.
+   أسئلة BANK تُجاب بجوابها المعتمد كما هو، والأسئلة الإضافية (TICKER_EXTRA) يجاوبها العقل من نصوص الأنظمة. */
+const TICKER_EXTRA = [
+  { id: 'x:penalty', icon: 'scale', q: 'ما عقوبة الرشوة؟' },
+  { id: 'x:wasta', icon: 'user', q: 'هل الواسطة تُعد فساداً؟' },
+  { id: 'x:influence', icon: 'eye', q: 'ما هو استغلال النفوذ الوظيفي؟' },
+  { id: 'x:embezzle', icon: 'coin', q: 'ما هو اختلاس المال العام؟' },
+  { id: 'x:forgery', icon: 'list', q: 'هل التزوير من جرائم الفساد؟' },
+  { id: 'x:after', icon: 'horn', q: 'ماذا يحدث بعد تقديم البلاغ؟' },
+  { id: 'x:anon', icon: 'lock', q: 'هل أستطيع الإبلاغ دون ذكر اسمي؟' },
+  { id: 'x:employee', icon: 'shield', q: 'كيف أحمي نفسي كموظف من الوقوع في الفساد؟' },
+];
+const TICKER_ROWS = [
+  ['day', 'role', 'why', 'uoh', 'student', 'rights', 'oversight'],
+  ['report', 'x:anon', 'protect', 'x:after', 'x:employee', 'examples', 'crimes'],
+  ['gift', 'x:penalty', 'x:wasta', 'x:influence', 'x:embezzle', 'x:forgery', 'wealth'],
+];
+function initTicker() {
+  if (!TICKER) return;
+  const wrap = document.querySelector('.carousel-wrap'); if (!wrap) return;
+  const all = [...BANK, ...TICKER_EXTRA], byId = (id) => all.find((b) => b.id === id);
+  const box = document.createElement('div');
+  box.id = 'ticker'; box.setAttribute('role', 'list'); box.setAttribute('aria-label', 'أسئلة جاهزة، المس أي سؤال');
+  box.innerHTML = TICKER_ROWS.map((ids, r) => {
+    const chips = ids.map(byId).filter(Boolean).map((c) => chipHTML(c)).join('');
+    return `<div class="tk-line"><div class="tk-track ${r % 2 ? 'rev' : ''}" style="animation-duration:${70 + r * 12}s">${chips}${chips}</div></div>`;
+  }).join('');
+  wrap.appendChild(box);
+  let pauseT = null, downX = 0, moved = false;
+  const pause = (ms) => { box.classList.add('paused'); clearTimeout(pauseT); pauseT = setTimeout(() => box.classList.remove('paused'), ms); };
+  box.addEventListener('pointerdown', (e) => { downX = e.clientX; moved = false; pause(6000); });
+  box.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - downX) > 12) moved = true; });
+  box.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip'); if (!chip || moved) return;
+    const c = byId(chip.dataset.id); if (!c) return;
+    ensureAudio(); buzz(12); askSrc = 'chip';
+    $$('.chip.on', box).forEach((x) => x.classList.remove('on'));
+    $$('.chip', box).filter((x) => x.dataset.id === c.id).forEach((x) => x.classList.add('on'));
+    pause(9000);
+    ask(c.q, c.a ? c : null);
+  });
+}
+
 /* ---------------- التسجيل الصوتي ---------------- */
 let recState = null;
 micBtn.addEventListener('click', () => {
@@ -3667,6 +3716,7 @@ function resetIdle(keep) {
 applySettings();
 initDID();
 renderCarousel(true);
+initTicker();
 showCaption('', CONFIG.greeting);
 if (TEST || !CONFIG.showWelcome) onboard.hidden = true;
 initScreen();
