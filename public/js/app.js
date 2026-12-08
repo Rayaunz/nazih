@@ -249,8 +249,12 @@ try {
   if (localStorage.getItem('nazih.agc') === '0') CONFIG.micAgc = false;
 } catch {}
 /* v49 (تجريبي): ‎?ticker=1‎ يعرض الأسئلة شريطاً متحركاً (ثلاثة صفوف) بدل البطاقات المسحوبة، ويخفي رمز QR، ويجعل السمع بزر «سولف مع نزيه».
-   لا يُحفظ في الجهاز: يعمل فقط ما دام في الرابط، والموقع العادي لا يتغيّر. */
-const TICKER = params.get('ticker') === '1';
+   v50: صار هو شكل رابط كلود (‎?brain=claude‎) تلقائياً، و‎?ticker=1‎ يشغّله مع أي عقل، و‎?ticker=0‎ يطفئه. الموقع العادي لا يتغيّر. */
+const TICKER = (() => {
+  const t = params.get('ticker'); if (t === '1') return true; if (t === '0') return false;
+  const q = params.get('brain'); if (q !== null) return q === 'claude';
+  try { return localStorage.getItem('nazih.brain') === 'claude'; } catch { return false; }
+})();
 if (TICKER) { CONFIG.handsFree = false; document.body.classList.add('ticker', 'no-qr'); }
 const TALK_LABEL = 'سولف مع نزيه .. اضغط هنا';
 const buzz = (ms = 10) => { try { navigator.vibrate?.(ms); } catch {} };
